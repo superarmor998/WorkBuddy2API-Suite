@@ -62,3 +62,10 @@
 
 - `modules/static/user-ext.js`：原生登录闸门 `#panelGate` 卡片内的用户登录/注册切换与同页用户工作台（总览、我的 Key、模型广场、用量明细、套餐与兑换、账户中心），书签支持 `/?user=1`。
 - `modules/bridge.py` 用户会话分发：除 `/api/admin/*`（基座 `X-Panel-Token` + `_panel_ok()`）外，对精确命中 `wbportal.api.ROUTES` 的非 admin 路由（排除 `/api/external*` 和 `*/notify` 支付回调）用模块自己的 `wb_portal_sid` Cookie 会话处理，强制非 GET 的 CSRF（`X-CSRF-Token`）与 Origin 校验并透传 `Set-Cookie`。其余路径全部回落基座 `super()`。
+
+
+## 6. 用户与管理登录页分离（最新口径）
+
+- `frontend/dashboard.html` **不再引用** `user-ext.js`，`/` 恢复为纯管理员面板密码闸门（仅保留管理页签与底栏退出按钮）。
+- 用户端独立挂载在基座端口的路径 `/user`（`/user/`）：由 `modules/bridge.py` 的 `_serve_user_page` 直接返回 `modules/static/user.html`，配 CSP（`script-src 'self' 'unsafe-inline'` 兼容上游风格内联按钮事件）。
+- `modules/static/user-ext.js` 只在 `/user` 页面加载，与上游 `#panelGate` 完全无耦合；用户页内没有面板密码框。

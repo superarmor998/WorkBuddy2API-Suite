@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN" data-ui="next">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WorkBuddy · 用户中心</title>
+<link rel="stylesheet" href="/module-assets/panel-ext.css">
+<style>
+:root, html[data-ui="next"] {
+  --bg:#f4f6f9; --panel:#ffffff; --panel2:#f7f9fc; --panel3:#eef2f7;
+  --line:#e3e7ee; --line-hover:#cfd6e2;
+  --fg:#101828; --dim:#667085; --dim-light:#98a2b3;
+  --accent:#4f46e5; --accent-hover:#4338ca; --accent-soft:rgba(79,70,229,.08);
+  --accent-selected-bg:rgba(79,70,229,.12);
+  --accent2:#12b76a; --accent2-soft:rgba(18,183,106,.10);
+  --warn:#f79009; --warn-soft:rgba(247,144,9,.12);
+  --bad:#f04438; --bad-soft:rgba(240,68,56,.10);
+  --shadow-sm:0 1px 2px rgba(16,24,40,.04);
+  --shadow:0 1px 2px rgba(16,24,40,.04),0 8px 24px rgba(16,24,40,.04);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; font-size: 14px; }
+button { cursor: pointer; font: inherit; font-size: 12px; font-weight: 500; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: #fff; transition: background .15s; }
+button:hover:not(:disabled) { background: var(--accent-hover); }
+button:disabled { opacity: .6; cursor: not-allowed; }
+button.sec { background: var(--panel); border-color: var(--line); color: var(--fg); box-shadow: var(--shadow-sm); }
+button.sec:hover:not(:disabled) { background: var(--panel2); }
+button.mini { padding: 4px 10px; font-size: 11px; }
+input, select { font-family: inherit; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; box-shadow: var(--shadow-sm); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); }
+.badge.ok { color: #067647; background: rgba(18,183,106,.12); border-color: rgba(18,183,106,.25); }
+.badge.off { color: var(--dim); background: var(--panel3); border-color: var(--line); }
+.badge.s { color: var(--accent); background: var(--accent-soft); border-color: rgba(79,70,229,.2); }
+.badge.warn { color: var(--warn); background: var(--warn-soft); border-color: rgba(247,144,9,.25); }
+.badge.bad { color: var(--bad); background: var(--bad-soft); border-color: rgba(240,68,56,.25); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { color: var(--dim); font-weight: 600; font-size: 12px; background: var(--panel2); padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--line); }
+td { border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: none; }
+.login-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.login-card { width: min(420px, 100%); background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 28px 26px; box-shadow: var(--shadow); }
+.brand-row { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+.brand-mark { width: 38px; height: 38px; border-radius: 10px; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 20px; }
+.brand-name { font-size: 17px; font-weight: 750; }
+.brand-sub { font-size: 12px; color: var(--dim); margin-top: 2px; }
+.inp { width: 100%; margin-bottom: 10px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; color: var(--fg); font-size: 14px; }
+.inp:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.btn-full { width: 100%; padding: 10px 12px; font-size: 13px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+.err-text { margin-top: 12px; font-size: 12px; color: var(--bad); min-height: 18px; line-height: 1.4; }
+.usr-nav { background: transparent; border-color: transparent; color: var(--fg); text-align: left; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 9px; font-size: 13px; }
+.usr-nav:hover { background: var(--panel2); }
+.usr-nav.active { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+.usr-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .5; }
+.usr-mask { position: fixed; inset: 0; background: rgba(16,24,40,.4); z-index: 900; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.mt8 { margin-top: 8px; }
+@media (max-width: 760px) {
+  .ws-side { width: 176px !important; padding: 14px 10px !important; }
+}
+</style>
+</head>
+<body>
+
+<!-- 用户登录 / 注册视图（独立页面，不含面板管理员密码输入） -->
+<div id="userLoginView" class="login-page">
+  <div class="login-card">
+    <div class="brand-row">
+      <div class="brand-mark">W</div>
+      <div>
+        <div class="brand-name">WorkBuddy 用户中心</div>
+        <div class="brand-sub">登录或注册账号，自助获取模型 API Key</div>
+      </div>
+    </div>
+    <div class="seg">
+      <button type="button" id="uTabLogin">邮箱登录</button>
+      <button type="button" id="uTabReg" class="sec">注册新账号</button>
+    </div>
+    <div id="uAuthForm"></div>
+    <div id="uAuthMsg" class="err-text"></div>
+  </div>
+</div>
+
+<!-- 用户工作台视图 -->
+<div id="userWorkspaceView" style="display:none;height:100vh;overflow:hidden">
+  <div style="display:flex;height:100%">
+    <aside class="ws-side" style="width:228px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);padding:20px 14px;display:flex;flex-direction:column;box-sizing:border-box">
+      <div class="brand-row" style="padding:4px 6px 16px;border-bottom:1px solid var(--line);margin-bottom:12px">
+        <div class="brand-mark" style="width:34px;height:34px;font-size:18px">W</div>
+        <div>
+          <div class="brand-name" style="font-size:15px">WorkBuddy</div>
+          <div class="brand-sub">用户中心</div>
+        </div>
+      </div>
+      <div style="font-size:11px;color:var(--dim);padding:0 10px 8px">我的工作空间</div>
+      <div id="usrNavList" style="display:flex;flex-direction:column;gap:4px"></div>
+      <div style="margin-top:auto;border-top:1px solid var(--line);padding-top:12px">
+        <div id="usrSideEmail" style="font-size:12px;font-weight:600;word-break:break-all;padding:0 6px"></div>
+        <div id="usrSidePlan" style="font-size:11px;color:var(--dim);padding:4px 6px 10px"></div>
+        <button type="button" class="sec btn-full" onclick="UsrPortal.logout()">退出登录</button>
+      </div>
+    </aside>
+    <main class="mod-page" style="flex:1;min-width:0;display:flex;flex-direction:column;height:100%;overflow:auto">
+      <div style="padding:18px 28px;background:var(--panel);border-bottom:1px solid var(--line)">
+        <div id="usrTitle" style="font-size:20px;font-weight:750"></div>
+        <div id="usrDesc" style="font-size:12px;color:var(--dim);margin-top:3px"></div>
+      </div>
+      <div style="padding:20px 28px">
+        <div id="usrBanner"></div>
+        <div id="usrBody"></div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script src="/module-assets/user-ext.js"></script>
+</body>
+</html>

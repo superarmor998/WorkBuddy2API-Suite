@@ -7,7 +7,7 @@
 1. **不允许再出现跳转页或第二套 UI**：
    - 不得新增 `/portal` 之类独立 SPA 页面；不得注入浮动跳转按钮；不得使用 iframe 嵌模块页面。
    - `modules/wbportal/` 只保留 Python 业务模块，**没有也不恢复 `web/` 前端目录**（管理端在 `modules/static/panel-ext.js`，用户端在 `modules/static/user-ext.js`）。
-   - 用户端入口在原生登录闸门卡 `#panelGate` 内的「我是用户 · 邮箱登录 / 注册」，登录后在当前页面挂载紫皮用户工作台，不得跳转到独立外部 URL。
+   - 用户端与管理员登录严格分开：`/` 只显示上游面板密码登录（不含 user-ext.js、不含用户入口按钮）；用户端独立在 `/user` 路径，由 `bridge.py` 返回 `modules/static/user.html` 并加载 `user-ext.js`（里面严禁出现面板密码框 `panelPwdInput`）。旧书签 `/?user=1` 302 到 `/user`。
 2. **页签必须挂在原生面板里**：
    - 新页签写在 `frontend/dashboard.html` 的 `#nextNav` 中（`id="modNavGroup"`，`.next-nav-item` + `data-next-tab` + `nextGo('...')`），页面内容是 `.main-page` 容器，由 `modules/static/panel-ext.js` 渲染。
    - `panel-ext.js` 包裹了 `window.nextGo` 与 `window.switchMainTab`：切到上游原生 tab 时必须 `hideModPages()` 并调用原函数，保证上游原有 11 个页签行为 100% 不变。

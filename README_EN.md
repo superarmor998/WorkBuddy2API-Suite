@@ -25,7 +25,8 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Open `http://127.0.0.1:8788/`, log in with the base panel password (upstream default `admin`), and click the new sidebar items.
+Admin console: `http://127.0.0.1:8788/` (panel password, upstream default `admin`, plus a native sidebar Logout button).
+User portal (separate page, no admin password field): `http://127.0.0.1:8788/user` (email register/login + self-service workspace).
 
 **Password note**: if you change the base panel password, set `WB_PANEL_PASSWORD` in `.env` to the same value and run `docker compose up -d` so the module backend can keep syncing keys, models and usage to the base gateway.
 

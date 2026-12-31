@@ -105,6 +105,28 @@ def _serve_static(handler, path):
     handler.wfile.flush()
 
 
+def _serve_user_page(handler):
+    full = (STATIC_DIR / "user.html").resolve()
+    if STATIC_DIR not in full.parents or not full.is_file():
+        _send_json(handler, 404, {"ok": False, "message": "not found"})
+        return
+    data = full.read_bytes()
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/html; charset=utf-8")
+    handler.send_header("Content-Length", str(len(data)))
+    handler.send_header("Cache-Control", "no-cache")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    handler.send_header("X-Frame-Options", "DENY")
+    handler.send_header(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'")
+    handler.end_headers()
+    if handler.command != "HEAD":
+        handler.wfile.write(data)
+    handler.wfile.flush()
+
+
 def _read_json_body(handler):
     try:
         length = int(handler.headers.get("Content-Length") or 0)
@@ -430,7 +452,12 @@ def _module_data_dir_cfg(port, data_dir):
             "from_name": "WorkBuddy2API-Hub",
             "outbox_dir": str(outbox),
         },
-        "registration": {"enabled": True},
+        "registration": {
+            "enabled": True,
+            # 网关场景大量用户可能共享 NAT/办公出口 IP，默认放开到合理额度，可用环境变量收紧
+            "max_accounts_per_ip": int(os.environ.get("WB_MODULE_REG_MAX_ACCOUNTS_PER_IP") or "50"),
+            "max_accounts_per_fp": int(os.environ.get("WB_MODULE_REG_MAX_ACCOUNTS_PER_FP") or "10"),
+        },
         "security": {
             "cookie_secure": "auto",
             "allow_console_otp": smtp_backend != "smtp",
@@ -558,6 +585,10 @@ def install_handler(base_handler_cls):
             _note_port(self.server)
             path = urllib.parse.urlsplit(self.path or "").path
             method = self.command or "GET"
+            # 用户端专属路径与管理员面板 / 彻底分离
+            if path in ("/user", "/user/") and method in ("GET", "HEAD"):
+                _serve_user_page(self)
+                return True
             if path.startswith("/module-assets/") and method in ("GET", "HEAD"):
                 _serve_static(self, path)
                 return True
@@ -567,6 +598,15 @@ def install_handler(base_handler_cls):
             return False
 
         def do_GET(self):
+            # 兼容旧书签：/?user=1 302 重定向到独立的用户端 /user
+            parsed = urllib.parse.urlsplit(self.path or "")
+            if parsed.path in ("", "/") and "user=1" in (parsed.query or ""):
+                self.send_response(302)
+                self.send_header("Location", "/user")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                self.wfile.flush()
+                return
             if self._handle_module():
                 return
             return super(ModuleGatewayHandler, self).do_GET()

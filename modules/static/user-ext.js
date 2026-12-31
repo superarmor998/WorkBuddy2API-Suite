@@ -1,6 +1,5 @@
-/* WorkBuddy2API-Hub 基座内嵌用户自助门户（紫皮原生主题）。
- * 入口直接位于上游原生面板登录闸门 #panelGate 的卡片内：「用户登录 / 注册」。
- * 登录后直接在当前页面挂载用户工作台，全程同一进程同一端口，不跳转任何外部站点。
+/* WorkBuddy2API-Hub 用户中心独立页面逻辑（仅由 /user 页面加载）。
+ * 用户登录/注册/工作台全部在当前 /user 文档内切换，与管理员面板 / 完全分离。
  */
 (function () {
   'use strict';
@@ -8,6 +7,7 @@
   let CSRF = '';
   let ME = null;
   let bannerKeyPlain = '';
+  let currentNav = 'overview';
 
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -28,6 +28,19 @@
       for (const k of keys) if (Array.isArray(d[k])) return d[k];
     }
     return [];
+  }
+
+  function getFingerprint() {
+    let fp = '';
+    try { fp = localStorage.getItem('wb_usr_fp') || ''; } catch (e) {}
+    if (!fp) {
+      const rnd = (window.crypto && crypto.getRandomValues)
+        ? Array.from(crypto.getRandomValues(new Uint8Array(16))).map(b => b.toString(16).padStart(2, '0')).join('')
+        : ('fp-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 18));
+      fp = rnd;
+      try { localStorage.setItem('wb_usr_fp', fp); } catch (e) {}
+    }
+    return fp;
   }
 
   async function uApi(path, method, body, extraHeaders) {
@@ -56,26 +69,18 @@
   async function refreshMe() {
     const d = await uApi('/api/me');
     ME = (d && d.user && d.user.email) ? d.user : d;
-    const csrf = (d && d.csrf) || (ME && ME.csrf) || (d && d.user && d.user.csrf) || '';
-    CSRF = csrf || CSRF;
+    CSRF = (d && d.csrf) || (ME && ME.csrf) || CSRF;
     return ME;
   }
 
   async function copyText(text) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch (e) {
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch (e) {
       const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      let ok = false;
-      try { ok = document.execCommand('copy'); } catch (e2) {}
-      ta.remove();
-      return ok;
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch (e2) {}
+      ta.remove(); return true;
     }
   }
 
@@ -83,74 +88,27 @@
     if (typeof window.toast === 'function') {
       try { window.toast(msg, 'ok'); return; } catch (e) {}
     }
-    alert(msg);
   }
 
-  /* ---------------- 原生登录闸门上的用户入口 ---------------- */
-  let origNodes = null;
-
-  function openUserAuth(mode) {
-    const gate = document.getElementById('panelGate');
-    if (!gate) return;
-    const card = gate.firstElementChild;
-    if (!card) return;
-    closeUserAuth(false);
-
-    origNodes = Array.prototype.slice.call(card.children).map(el => ({ el, display: el.style.display }));
-    origNodes.forEach(o => { o.el.style.display = 'none'; });
-
-    card.style.width = 'min(420px, 100%)';
-    const box = document.createElement('div');
-    box.id = 'usrAuthPanel';
-    card.appendChild(box);
-    renderAuthCard(box, mode || 'login');
-  }
-
-  function closeUserAuth(restoreDisplay = true) {
-    const panel = document.getElementById('usrAuthPanel');
-    if (panel) panel.remove();
-    if (origNodes) {
-      origNodes.forEach(o => { o.el.style.display = o.display; });
-      origNodes = null;
-    }
-    const card = document.getElementById('panelGate') && document.getElementById('panelGate').firstElementChild;
-    if (card && restoreDisplay) card.style.width = '';
-  }
-
-  function renderAuthCard(box, mode) {
+  /* ---------------- 登录 / 注册卡 ---------------- */
+  function renderAuth(mode) {
     const isLogin = mode !== 'register';
-    box.innerHTML = `
-      <div style="font-size:17px;font-weight:750;margin-bottom:4px;color:var(--fg)">WorkBuddy 用户中心</div>
-      <div style="font-size:12px;color:var(--dim);margin-bottom:16px">邮箱登录后自助获取 sk-wb- Key、查模型与用量</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px">
-        <button type="button" id="uTabLogin" class="${isLogin ? '' : 'sec'}">邮箱登录</button>
-        <button type="button" id="uTabReg" class="${!isLogin ? '' : 'sec'}">注册新账号</button>
-      </div>
-      <div id="uAuthForm"></div>
-      <div id="uAuthMsg" style="margin-top:10px;font-size:12px;color:var(--bad);min-height:18px"></div>
-      <div style="margin-top:12px;text-align:center">
-        <button type="button" class="sec" id="uBackAdmin" style="width:100%">返回面板管理员登录</button>
-      </div>`;
-    box.querySelector('#uTabLogin').onclick = () => renderAuthCard(box, 'login');
-    box.querySelector('#uTabReg').onclick = () => renderAuthCard(box, 'register');
-    box.querySelector('#uBackAdmin').onclick = () => closeUserAuth(true);
-
-    const form = box.querySelector('#uAuthForm');
-    const msg = box.querySelector('#uAuthMsg');
+    document.getElementById('uTabLogin').className = isLogin ? '' : 'sec';
+    document.getElementById('uTabReg').className = !isLogin ? '' : 'sec';
+    document.getElementById('uAuthMsg').textContent = '';
+    const form = document.getElementById('uAuthForm');
+    const msg = document.getElementById('uAuthMsg');
     const err = (t) => { msg.textContent = t || ''; };
-
-    const inputStyle = 'width:100%;box-sizing:border-box;margin-bottom:10px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 12px;color:var(--fg);font:inherit';
-    const btnStyle = 'width:100%;padding:9px 12px';
 
     if (isLogin) {
       form.innerHTML = `
-        <input id="uLgEmail" type="email" placeholder="邮箱" autocomplete="email" style="${inputStyle}">
-        <input id="uLgPwd" type="password" placeholder="登录密码" autocomplete="current-password" style="${inputStyle}">
-        <button type="button" id="uLgSendBtn" style="${btnStyle}">获取邮箱验证码</button>
+        <input id="uLgEmail" class="inp" type="email" placeholder="邮箱" autocomplete="email">
+        <input id="uLgPwd" class="inp" type="password" placeholder="登录密码" autocomplete="current-password">
+        <button type="button" id="uLgSendBtn" class="btn-full">获取邮箱验证码</button>
         <div id="uLgStepB" style="display:none;margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
-          <div style="font-size:12px;color:var(--dim);margin-bottom:8px" id="uLgHint"></div>
-          <input id="uLgCode" inputmode="numeric" placeholder="6 位邮箱验证码" style="${inputStyle}">
-          <button type="button" id="uLgDoBtn" style="${btnStyle}">登录并进入用户中心</button>
+          <div id="uLgHint" style="font-size:12px;color:var(--dim);margin-bottom:8px"></div>
+          <input id="uLgCode" class="inp" inputmode="numeric" placeholder="6 位邮箱验证码">
+          <button type="button" id="uLgDoBtn" class="btn-full">登录并进入用户中心</button>
         </div>`;
       let challengeId = '';
       form.querySelector('#uLgSendBtn').onclick = async () => {
@@ -161,7 +119,7 @@
         const btn = form.querySelector('#uLgSendBtn');
         btn.disabled = true; btn.textContent = '发送中…';
         try {
-          const d = await uApi('/api/auth/login', 'POST', { email, password });
+          const d = await uApi('/api/auth/login', 'POST', { email, password, fingerprint: getFingerprint() });
           if (d && d.authenticated) {
             bannerKeyPlain = '';
             await enterWorkspace();
@@ -181,7 +139,7 @@
         const btn = form.querySelector('#uLgDoBtn');
         btn.disabled = true; btn.textContent = '验证中…';
         try {
-          await uApi('/api/auth/login/verify', 'POST', { id: challengeId, challenge_id: challengeId, email, code });
+          await uApi('/api/auth/login/verify', 'POST', { id: challengeId, challenge_id: challengeId, email, code, fingerprint: getFingerprint() });
           bannerKeyPlain = '';
           await enterWorkspace();
         } catch (e) { err(e.message); }
@@ -189,14 +147,14 @@
       };
     } else {
       form.innerHTML = `
-        <input id="uRgEmail" type="email" placeholder="邮箱" autocomplete="email" style="${inputStyle}">
-        <input id="uRgPwd" type="password" placeholder="设置密码（至少 8 位，勿含邮箱前缀）" autocomplete="new-password" style="${inputStyle}">
-        <input id="uRgInvite" type="text" placeholder="邀请码（可选）" style="${inputStyle}">
-        <button type="button" id="uRgSendBtn" style="${btnStyle}">发送注册验证码</button>
+        <input id="uRgEmail" class="inp" type="email" placeholder="邮箱" autocomplete="email">
+        <input id="uRgPwd" class="inp" type="password" placeholder="设置密码（至少 8 位，勿含邮箱前缀）" autocomplete="new-password">
+        <input id="uRgInvite" class="inp" type="text" placeholder="邀请码（可选）">
+        <button type="button" id="uRgSendBtn" class="btn-full">发送注册验证码</button>
         <div id="uRgStepB" style="display:none;margin-top:14px;border-top:1px solid var(--line);padding-top:14px">
           <div style="font-size:12px;color:var(--dim);margin-bottom:8px">请输入邮箱中收到的验证码</div>
-          <input id="uRgCode" inputmode="numeric" placeholder="6 位验证码" style="${inputStyle}">
-          <button type="button" id="uRgDoBtn" style="${btnStyle}">完成注册并进入用户中心</button>
+          <input id="uRgCode" class="inp" inputmode="numeric" placeholder="6 位验证码">
+          <button type="button" id="uRgDoBtn" class="btn-full">完成注册并进入用户中心</button>
         </div>`;
       form.querySelector('#uRgSendBtn').onclick = async () => {
         err('');
@@ -207,7 +165,7 @@
         const btn = form.querySelector('#uRgSendBtn');
         btn.disabled = true; btn.textContent = '发送中…';
         try {
-          const body = { email, password };
+          const body = { email, password, fingerprint: getFingerprint() };
           if (invite) body.invite_code = invite;
           await uApi('/api/auth/register/start', 'POST', body);
           form.querySelector('#uRgStepB').style.display = 'block';
@@ -222,7 +180,7 @@
         const btn = form.querySelector('#uRgDoBtn');
         btn.disabled = true; btn.textContent = '验证中…';
         try {
-          const d = await uApi('/api/auth/register/verify', 'POST', { email, code });
+          const d = await uApi('/api/auth/register/verify', 'POST', { email, code, fingerprint: getFingerprint() });
           bannerKeyPlain = (d && d.api_key) || '';
           await enterWorkspace();
         } catch (e) { err(e.message); }
@@ -231,26 +189,14 @@
     }
   }
 
-  function injectGateEntry() {
-    const gate = document.getElementById('panelGate');
-    if (!gate || document.getElementById('usrGateOpenBtn')) return;
-    const card = gate.firstElementChild;
-    if (!card) return;
-    const wrap = document.createElement('div');
-    wrap.id = 'usrGateDivider';
-    wrap.style.cssText = 'margin-top:16px;padding-top:14px;border-top:1px solid var(--line);text-align:center';
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'usrGateOpenBtn';
-    btn.className = 'sec';
-    btn.style.cssText = 'width:100%;padding:8px 12px';
-    btn.textContent = '我是用户 · 邮箱登录 / 注册';
-    btn.onclick = () => openUserAuth('login');
-    wrap.appendChild(btn);
-    card.appendChild(wrap);
+  function showLoginView(mode) {
+    const ws = document.getElementById('userWorkspaceView');
+    const lg = document.getElementById('userLoginView');
+    if (ws) ws.style.display = 'none';
+    if (lg) lg.style.display = 'flex';
+    renderAuth(mode || 'login');
   }
 
-  /* ---------------- 用户工作台（同页紫皮界面） ---------------- */
   const NAV = [
     { key: 'overview', label: '总览', desc: '我的套餐额度、API Key 与接入信息' },
     { key: 'keys', label: '我的 Key', desc: '自助创建和管理你的 sk-wb- 模型调用密钥' },
@@ -261,51 +207,20 @@
   ];
 
   async function enterWorkspace() {
-    closeUserAuth(true);
-    try {
-      await refreshMe();
-    } catch (e) {
-      CSRF = ''; ME = null;
-      toast('会话失效：' + e.message);
-      return;
-    }
-    const gate = document.getElementById('panelGate');
-    if (gate) gate.style.display = 'none';
+    try { await refreshMe(); }
+    catch (e) { showLoginView('login'); return; }
 
-    let root = document.getElementById('usrWorkspace');
-    if (root) root.remove();
-    root = document.createElement('div');
-    root.id = 'usrWorkspace';
-    root.style.cssText = 'position:fixed;inset:0;z-index:590;background:var(--bg);color:var(--fg);display:flex;overflow:hidden;font-family:inherit';
-    document.body.appendChild(root);
+    document.getElementById('userLoginView').style.display = 'none';
+    document.getElementById('userWorkspaceView').style.display = 'block';
 
-    const navHtml = NAV.map(n => `<button type="button" class="next-nav-item usr-nav" data-usernav="${n.key}" onclick="UsrPortal.go('${n.key}')" style="width:100%;text-align:left;justify-content:flex-start;display:flex;align-items:center;gap:10px">
-      <span style="width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.45"></span><span>${n.label}</span></button>`).join('');
-
-    root.innerHTML = `
-      <aside style="width:228px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);padding:20px 14px;display:flex;flex-direction:column;height:100%;box-sizing:border-box">
-        <div style="display:flex;align-items:center;gap:10px;padding:4px 6px 18px;border-bottom:1px solid var(--line);margin-bottom:12px">
-          <div style="width:34px;height:34px;border-radius:9px;background:var(--accent);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px">W</div>
-          <div><div style="font-weight:750;font-size:15px">WorkBuddy</div><div style="font-size:11px;color:var(--dim)">用户中心</div></div>
-        </div>
-        <div style="font-size:11px;color:var(--dim);padding:0 10px 8px">我的工作空间</div>
-        <div class="usr-nav-list" style="display:flex;flex-direction:column;gap:4px">${navHtml}</div>
-        <div style="margin-top:auto;border-top:1px solid var(--line);padding-top:12px">
-          <div style="font-size:12px;font-weight:600;word-break:break-all;padding:0 6px" id="usrSideEmail">${esc((ME && ME.email) || '')}</div>
-          <div style="font-size:11px;color:var(--dim);padding:4px 6px 10px">套餐：${esc((ME && (ME.plan_name || ME.plan)) || '')}</div>
-          <button type="button" class="sec" style="width:100%" onclick="UsrPortal.logout()">退出登录</button>
-        </div>
-      </aside>
-      <main style="flex:1;min-width:0;display:flex;flex-direction:column;height:100%;overflow:auto">
-        <div style="padding:18px 28px;background:var(--panel);border-bottom:1px solid var(--line)">
-          <div id="usrTitle" style="font-size:20px;font-weight:750"></div>
-          <div id="usrDesc" style="font-size:12px;color:var(--dim);margin-top:3px"></div>
-        </div>
-        <div style="padding:20px 28px">
-          <div id="usrBanner"></div>
-          <div id="usrBody"><div class="card">加载中…</div></div>
-        </div>
-      </main>`;
+    const list = document.getElementById('usrNavList');
+    list.innerHTML = NAV.map(n => `<button type="button" class="usr-nav" data-usernav="${n.key}"><span class="usr-dot"></span><span>${n.label}</span></button>`).join('');
+    list.querySelectorAll('[data-usernav]').forEach(btn => {
+      btn.onclick = () => go(btn.getAttribute('data-usernav'));
+    });
+    document.getElementById('usrSideEmail').textContent = (ME && ME.email) || '';
+    document.getElementById('usrSidePlan').textContent = '套餐：' + ((ME && (ME.plan_name || ME.plan)) || '');
+    currentNav = 'overview';
     go('overview');
   }
 
@@ -331,19 +246,13 @@
 
   async function go(key) {
     const meta = NAV.find(n => n.key === key) || NAV[0];
+    currentNav = meta.key;
     document.querySelectorAll('.usr-nav').forEach(b => {
-      const on = b.getAttribute('data-usernav') === meta.key;
-      b.classList.toggle('active', on);
-      b.style.background = on ? 'var(--accent-soft)' : 'transparent';
-      b.style.color = on ? 'var(--accent)' : 'var(--fg)';
-      b.style.fontWeight = on ? '650' : '400';
+      b.classList.toggle('active', b.getAttribute('data-usernav') === meta.key);
     });
-    const title = document.getElementById('usrTitle');
-    const desc = document.getElementById('usrDesc');
-    if (title) title.textContent = meta.label;
-    if (desc) desc.textContent = meta.desc;
+    document.getElementById('usrTitle').textContent = meta.label;
+    document.getElementById('usrDesc').textContent = meta.desc;
     const body = document.getElementById('usrBody');
-    if (!body) return;
     const banner = document.getElementById('usrBanner');
     if (banner) banner.innerHTML = '';
     body.innerHTML = '<div class="card">加载中…</div>';
@@ -376,7 +285,7 @@
         <div class="card"><div style="font-size:12px;color:var(--dim)">账户邮箱</div><div style="font-size:15px;font-weight:650;margin-top:10px;word-break:break-all">${esc(u.email)}</div></div>
         <div class="card"><div style="font-size:12px;color:var(--dim)">接口地址（Base URL）</div><div style="font-size:13px;font-weight:600;margin-top:12px;word-break:break-all">${esc(baseUrl)}</div></div>
       </div>
-      <div class="card" style="margin-top:14px">
+      <div class="card">
         <div style="font-weight:650;margin-bottom:10px">快速接入</div>
         <div style="font-size:12px;color:var(--dim);margin-bottom:10px">把下面地址和你在「我的 Key」里的 sk-wb- 密钥填入 OpenAI 兼容客户端即可使用。</div>
         <pre style="background:var(--panel2);padding:12px;border-radius:8px;border:1px solid var(--line);font-size:12px;overflow-x:auto">curl ${esc(baseUrl)}/models -H "Authorization: Bearer sk-wb-你的密钥"</pre>
@@ -538,15 +447,14 @@
       </div>`;
   }
 
-  /* ---------------- 邮箱二次验证（step-up）通用封装 ---------------- */
   function askCode(email) {
     return new Promise((resolve) => {
       const mask = document.createElement('div');
-      mask.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:900;display:flex;align-items:center;justify-content:center';
-      mask.innerHTML = `<div style="width:min(360px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;color:var(--fg)">
+      mask.className = 'usr-mask';
+      mask.innerHTML = `<div class="card" style="width:min(360px,92vw);border-radius:14px;padding:22px">
         <div style="font-weight:700;margin-bottom:8px">邮箱二次验证</div>
         <div style="font-size:12px;color:var(--dim);margin-bottom:12px">6 位验证码已发送到 <b>${esc(email || '你的邮箱')}</b>，5 分钟内有效。</div>
-        <input id="suCodeInput" inputmode="numeric" placeholder="输入 6 位验证码" style="width:100%;box-sizing:border-box;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 12px;color:var(--fg);font:inherit;margin-bottom:12px">
+        <input id="suCodeInput" class="inp" inputmode="numeric" placeholder="输入 6 位验证码">
         <div style="display:flex;gap:8px;justify-content:flex-end">
           <button type="button" class="sec" id="suCancelBtn">取消</button>
           <button type="button" id="suOkBtn">确认</button>
@@ -562,15 +470,10 @@
   }
 
   async function runWithStepUp(action, requestFn) {
-    // 同一次用户点击意图生成唯一幂等键；第一次试请求与补验证码后的重试复用同一个键
     const idem = 'su-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
-    const call = (extra) => {
-      const body = Object.assign({ idempotency_key: idem }, extra || {});
-      return requestFn(body);
-    };
-    try {
-      return await call({});
-    } catch (e) {
+    const call = (extra) => requestFn(Object.assign({ idempotency_key: idem }, extra || {}));
+    try { return await call({}); }
+    catch (e) {
       if (e.code !== 'step_up_required' && !(e.status === 403 && /step/i.test(e.code || ''))) throw e;
       const su = await uApi('/api/auth/step-up/start', 'POST', { action });
       const suId = su.id || su.challenge_id || '';
@@ -580,15 +483,10 @@
     }
   }
 
-  /* ---------------- 对外动作 ---------------- */
   async function logout() {
     try { await uApi('/api/auth/logout', 'POST', {}); } catch (e) {}
     CSRF = ''; ME = null; bannerKeyPlain = '';
-    const ws = document.getElementById('usrWorkspace');
-    if (ws) ws.remove();
-    const gate = document.getElementById('panelGate');
-    if (gate) gate.style.display = 'flex';
-    openUserAuth('login');
+    showLoginView('login');
   }
 
   window.UsrPortal = {
@@ -623,12 +521,8 @@
         if (d && d.api_key) {
           bannerKeyPlain = '';
           renderBannerKey(d.api_key, '新 Key 创建成功');
-          const body = document.getElementById('usrBody');
-          if (body) body.innerHTML = await viewKeys();
-        } else {
-          toast('Key 创建完成');
-          go('keys');
-        }
+          document.getElementById('usrBody').innerHTML = await viewKeys();
+        } else { toast('Key 创建完成'); go('keys'); }
       } catch (e) { setBannerNote('创建失败：' + e.message, true); }
     },
     toggleKey: async (id, enabled) => {
@@ -642,11 +536,8 @@
       const input = document.getElementById('uRedeemInput');
       const code = input ? input.value.trim() : '';
       if (!code) { setBannerNote('请输入兑换码', true); return; }
-      try {
-        await uApi('/api/redeem', 'POST', { code });
-        toast('兑换成功');
-        go('billing');
-      } catch (e) { setBannerNote('兑换失败：' + e.message, true); }
+      try { await uApi('/api/redeem', 'POST', { code }); toast('兑换成功'); go('billing'); }
+      catch (e) { setBannerNote('兑换失败：' + e.message, true); }
     },
     buyProduct: async (pid) => {
       try {
@@ -661,28 +552,13 @@
       if (!cur || nw.length < 8) { setBannerNote('请填写当前密码与新密码（新密码至少 8 位）', true); return; }
       try {
         await runWithStepUp('auth_password', extra => uApi('/api/auth/password', 'POST', { current: cur, new: nw, ...extra }));
-        toast('密码已修改，请使用新密码重新登录');
         await logout();
       } catch (e) { setBannerNote('修改失败：' + e.message, true); }
     },
   };
 
-  function boot() {
-    injectGateEntry();
-    const timer = setInterval(() => {
-      injectGateEntry();
-      const gate = document.getElementById('panelGate');
-      if (gate && gate.style.display !== 'none' && gate.offsetParent !== null) return;
-      clearInterval(timer);
-    }, 2000);
-    setTimeout(() => clearInterval(timer), 60000);
+  document.getElementById('uTabLogin').onclick = () => renderAuth('login');
+  document.getElementById('uTabReg').onclick = () => renderAuth('register');
 
-    const params = new URLSearchParams(location.search);
-    if (params.get('user') === '1' || location.hash === '#user') {
-      refreshMe().then(() => enterWorkspace()).catch(() => openUserAuth('login'));
-    }
-  }
-
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-  else boot();
+  refreshMe().then(() => enterWorkspace()).catch(() => renderAuth('login'));
 })();

@@ -154,9 +154,15 @@ def main():
             st, _, hdrs, html = http_req(port, "GET", "/")
             check(st == 200 and "panelPwdInput" in html and 'id="modNavGroup"' in html
                   and 'data-next-tab="modUsers"' in html and "/module-assets/panel-ext.js" in html
-                  and 'id="modPanelLogoutBtn"' in html and "/module-assets/user-ext.js" in html
-                  and 'href="/portal"' not in html,
-                  "基座原生 dashboard.html 直接内嵌「用户与运营」导航分组，无 /portal 跳转")
+                  and 'id="modPanelLogoutBtn"' in html and "/module-assets/user-ext.js" not in html
+                  and 'usrGateOpenBtn' not in html and 'href="/portal"' not in html,
+                  "基座管理员首页仅含管理页签与退出按钮，完全无用户登录混入")
+
+            st, _, uhdrs, uhtml = http_req(port, "GET", "/user")
+            check(st == 200 and "userLoginView" in uhtml and "/module-assets/user-ext.js" in uhtml
+                  and "panelPwdInput" not in uhtml and "panelGate" not in uhtml
+                  and any(k.lower() == "content-security-policy" and "script-src 'self' 'unsafe-inline'" in v for k, v in uhdrs),
+                  "用户端专属路径 /user 返回独立用户页（无面板密码框，与管理后台彻底分开）")
 
             st, _, ch, js = http_req(port, "GET", "/module-assets/panel-ext.js")
             check(st == 200 and "modUsers" in js and "nextGo" in js
