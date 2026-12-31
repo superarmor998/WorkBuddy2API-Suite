@@ -2,6 +2,8 @@
 
 English | [简体中文](README.md)
 
+> **Credits & Attribution**: Built upon upstream [workbuddy2api-hub](https://github.com/niyouqianma/workbuddy2api-hub) by the original author & maintainer **[@ardeyouxipianyi](https://github.com/ardeyouxipianyi)** (hosted at `niyouqianma/workbuddy2api-hub`, base v2.9.7), enhanced by **[@superarmor998](https://github.com/superarmor998)** with portal modules from `superarmor998/Workbuddy2API-Hub-Portal` integrated into upstream's native admin UI plus a separate `/user` portal page.
+
 **Built on top of upstream `workbuddy2api-hub`. Portal features are integrated directly into upstream's own `dashboard.html` and backend routes — no jump links, no separate page, no second login.**
 
 ## What you get

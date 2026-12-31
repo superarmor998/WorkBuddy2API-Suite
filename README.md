@@ -8,8 +8,14 @@
   <img alt="port" src="https://img.shields.io/badge/port-8788%20(single)-2496ED">
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-blue">
+  <a href="https://github.com/superarmor998/WorkBuddy2API-Suite/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/superarmor998/WorkBuddy2API-Suite"></a>
   <img alt="ci" src="https://github.com/superarmor998/WorkBuddy2API-Suite/actions/workflows/suite-tests.yml/badge.svg">
 </p>
+
+> **📌 开发来源与上游署名（必读）**
+> - **基座来源**：本项目基于 **上游 WorkBuddy2API-Hub** 开发增强 —— 仓库 [niyouqianma/workbuddy2api-hub](https://github.com/niyouqianma/workbuddy2api-hub)，基线版本 **v2.9.7**（commit `680b7031`）。按上游 README 原文说明：**「本项目为原仓库 `ardeyouxipianyi/workbuddy2api-hub` 原作者继续开发与持续维护的后续版本」**——即**原作者与维护者为 [@ardeyouxipianyi](https://github.com/ardeyouxipianyi)**（当前仓库账号为 [@niyouqianma](https://github.com/niyouqianma)）。上游网关核心、`wb_upgrade.py` 启动器、原生 `dashboard.html` 面板、`/v1` 数据面与 uTLS 桥均来自上游。
+> - **增强与模块开发者**：**[@superarmor998](https://github.com/superarmor998)**。本人将自己开发的门户项目 [Workbuddy2API-Hub-Portal](https://github.com/superarmor998/Workbuddy2API-Hub-Portal) 的用户/套餐/Key/支付等业务模块原生集成进上游基座面板，并新增了独立的 `/user` 用户端页面，形成本新项目。
+> - **许可证**：基座上游与本项目增强均以 [MIT](LICENSE) 开源，上游 LICENSE 原文保留在 `docs/upstream/LICENSE-gateway`。
 
 **以 `workbuddy2api-hub` 为唯一基座，把你的门户模块集成进上游原生面板，并为用户提供独立的 `/user` 自助门户。**
 
@@ -53,6 +59,36 @@
 | **运营后台** | 基座连接状态、号池就绪账号统计、立即同步用量、公告发布与上下线、审计日志 |
 
 左下角「关闭网关」上方有原生样式的「退出登录」按钮，点击清空面板令牌并回到纯面板密码登录框。
+
+---
+
+## 📦 程序包与镜像下载（Releases / Packages，与上游形式一致）
+
+### 1. GitHub Releases 绿色程序包
+
+前往 **[Releases 最新版页面](https://github.com/superarmor998/WorkBuddy2API-Suite/releases/latest)** 下载（由 GitHub Actions 调用**上游原版打包脚本** `release/release_tools.py` 与 `release/windows_clean.py` 生成，并用包内运行时实测启动通过）：
+
+| 程序包文件 | 说明 | 用法 |
+|---|---|---|
+| `WorkBuddy2API-windows-x64-v*.zip` | **Windows 整合版**（与上游同名规则） | 解压后双击 `WorkBuddy2API.exe`，内置精简 CPython 3.12 运行时、Go 网关与 uTLS 桥，开箱运行无需装环境 |
+| `workbuddy2api-hub-v*.zip` | **上游同款绿色便携包**（`wb-proxy/` 目录结构） | 含 `python/python.exe` 运行时与 5 平台桥二进制，解压后运行 `start-wb-proxy.bat` / `start-wb-proxy.sh` |
+| `workbuddy2api-suite-docker-v*.zip` | **Docker 一键部署包**（含完整 `modules/` 与补丁后的前端） | 解压进入目录执行 `cp .env.example .env && docker compose up -d --build` |
+| `SHA256SUMS` | 全部程序包的 SHA-256 校验清单 | `sha256sum -c SHA256SUMS` 校验下载完整性 |
+
+### 2. GitHub Packages（GHCR Docker 镜像包）
+
+与上游 `docker-publish.yml` 对齐，Release 发布后自动构建 `linux/amd64` 与 `linux/arm64` 多架构镜像并推送到 GitHub Packages（`ghcr.io`）：
+
+```bash
+# 直接拉取镜像运行（无需本地 build）
+docker pull ghcr.io/superarmor998/workbuddy2api-suite:latest
+docker run -d --name wb-proxy -p 8788:8788 \
+  -e WB_GATEWAY_ENGINE=python -e WB_PANEL_PASSWORD=请改成你的面板口令 \
+  -v wb_accounts:/app/accounts -v wb_usage:/app/usage -v wb_portal_data:/app/modules-data \
+  ghcr.io/superarmor998/workbuddy2api-suite:latest
+```
+
+拉起来后：管理后台 `http://127.0.0.1:8788/`，用户端 `http://127.0.0.1:8788/user`。
 
 ---
 
