@@ -556,8 +556,8 @@ class Api(object):
         # 无论订单是否存在都统一 303 回首页，避免通过同步回跳接口枚举订单号。
         if (len(order_no) <= 64 and re.fullmatch(r"[A-Za-z0-9_-]+", order_no)
                 and self.portal.store.order_by_no(order_no) is not None):
-            return 303, b"", [("Location", "/?payment-return=" + order_no)]
-        return 303, b"", [("Location", "/")]
+            return 303, b"", [("Location", "/portal?payment-return=" + order_no)]
+        return 303, b"", [("Location", "/portal#/billing")]
 
     @route("POST", r"/api/payment/plan-change")
     def payment_plan_change(self, ctx):

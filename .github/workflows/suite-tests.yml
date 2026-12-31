@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fusion:
+  base-plus-modules:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -26,11 +26,11 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Suite unit tests (config + bootstrap)
-        run: python -m unittest suite.tests.test_config suite.tests.test_bootstrap -v
+      - name: Module bridge unit test
+        run: python -m unittest modules.tests.test_bridge -v
 
-      - name: Fusion end-to-end smoke (gateway + portal + OTP + proxy)
-        run: python -X utf8 suite/tests/smoke_fusion.py
+      - name: Base + module mount smoke (upstream wb_upgrade.py launcher)
+        run: python -X utf8 modules/tests/smoke_module_mount.py
 
       - name: Upstream gateway settings & accounts regression
         run: |

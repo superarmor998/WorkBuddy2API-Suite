@@ -1044,6 +1044,30 @@ _init_classic_providers(_management_runtime)
 # The canonical alias is registered early; the helpers can use it only now.
 _GATEWAY_MODULE_READY = True
 
+# [Suite-Module-Hook] 可选模块挂载点：存在 modules/bridge.py 时把用户功能模块挂到基座 Handler。
+# 纯上游代码目录没有 modules/ 包，或运行在 Go 托管 worker 中，均自动跳过并保持上游原行为。
+def _install_optional_modules():
+    if os.environ.get("WB_SUITE_SKIP_MODULES") == "1":
+        return
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates = [os.path.join(here, "modules"), os.path.join(os.path.dirname(here), "modules")]
+    mod_dir = next((p for p in candidates if os.path.isfile(os.path.join(p, "bridge.py"))), None)
+    if not mod_dir:
+        return
+    root_dir = os.path.dirname(mod_dir)
+    if root_dir not in sys.path:
+        sys.path.insert(0, root_dir)
+    try:
+        from modules.bridge import install_handler
+        global Handler
+        Handler = install_handler(Handler)
+    except Exception as exc:
+        import sys as _sys
+        print("[modules] 功能模块挂载失败，按纯网关模式继续：%s" % exc, file=_sys.stderr)
+
+
+_install_optional_modules()
+
 
 if __name__ == "__main__":
     # pythonw (GUI subsystem) starts with sys.stdout/sys.stderr == None; any

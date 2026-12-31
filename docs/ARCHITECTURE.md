@@ -1,87 +1,72 @@
-# 架构设计（ARCHITECTURE）· 单进程一体化
+# 架构设计（ARCHITECTURE）· 基座 + 模块
 
-本项目的核心原则：**一套代码、一个进程、一个监听端口、一套 Web 界面**。
-不是用 supervisor 管两个服务，也不是网关和门户分容器部署。
+本项目的核心关系：**上游 WorkBuddy2API-Hub 网关是基座；用户的门户功能作为扩展模块挂载到基座上。**
+不是门户包裹网关，不是两个项目分开部署，也不是 iframe 拼两个界面当主流程。
 
-## 1. 运行时拓扑
+## 1. 基座保留什么（100% 上游形态）
 
-```
-唯一进程：python run.py（容器 PID 1）
-  │
-  ├─ EmbeddedGatewayRuntime（backend/wb_embedded.py）
-  │    在进程内调用 wb_proxy._apply_cli_overrides + _bootstrap_runtime：
-  │    初始化账号池、调度器、价格刷新、凭证刷新、设置、uTLS/Python TLS 配置、账本索引等。
-  │    ★ 不绑定任何 HTTP socket、不起任何子服务进程。
-  │
-  ├─ 内嵌网关处理类：wb_proxy.Handler（网关原生面板 + 管理 API + 原生路由）
-  │
-  ├─ 门户对象（wbportal.service.Portal + Store + Mailer + GatewayClient）
-  │    门户监听前先调 portal.bootstrap() 之前把 HTTP 服务拉起来，bootstrap 一次就连通内嵌网关。
-  │
-  └─ UnifiedHTTPServer（ThreadingHTTPServer，唯一监听 socket，默认 0.0.0.0:8090）
-       └─ UnifiedHandler（同时继承门户 Handler 并实现网关分发）
-            按请求路径与认证头分发给门户或网关的原生 Handler 方法
-```
-
-进程内通过 `backend/wb_*.py` 与 `portal/wbportal/` 共存的包名空间工作（`wb_*` 与 `wbportal` 无前缀冲突），
-`portal/` 与 `backend/` 都加入 `sys.path` 供请求线程延迟 import。
-
-## 2. 单端口路由分发规则（`suite/app.py`）
-
-一个端口上哪些请求归门户、哪些归网关，规则固定且可审计：
-
-| 请求特征 | 交给谁 | 说明 |
+| 基座要素 | 来源 | 本仓库位置 |
 |---|---|---|
-| `/`、`/index.html`、`/app.js`、`/app.css`、`/gateway-admin.js`、`/favicon.svg`、`/assets/*` | 门户 | 门户 SPA 与静态资源 |
-| `/api/*`（不含 `/api/external`） | 门户 | 门户所有 JSON API（含 `/api/health`） |
-| `/v1/*` 且请求头**不带** `X-Panel-Token` 且**不带**有效内部跳转头 | 门户自计量代理 | 外部用户用 `sk-wb-` Key 调模型，统一走门户限流与记账 |
-| `/api/external*`、`/dashboard`、`/panel/*`、`/settings*`、`/accounts*`、`/usage/*`、`/health`、`/realm`、`/web/*` 等其它一切路径 | 网关 `wb_proxy.Handler` | 网关原生面板与管理路由 |
-| `/v1/*` 带有效内部跳转头（`X-Suite-Internal-Hop`） | 网关 `wb_proxy.Handler` | 门户自计量代理的回源请求，防止同端口递归 |
-| `/v1/*` 带 `X-Panel-Token`（且不带内部跳转头） | 网关 `wb_proxy.Handler` | 网关原生面板（`/dashboard`）自己拉模型目录用面板令牌鉴权 |
+| 启动链 | 上游原生：容器内 `docker-entrypoint.sh` → `wb_upgrade.py` → `wb_proxy.py`（默认 Python 引擎） | 根目录 `docker-entrypoint.sh`、`backend/wb_upgrade.py`、`backend/wb_proxy.py` 均未改启动方式 |
+| 本地启动脚本 | 上游原生 `start-wb-proxy.bat` / `start-wb-proxy.sh` / 一键启动脚本 | 根目录原文件名原样可用（自动加载模块挂钩） |
+| 监听端口 | 基座网关自己的端口，默认 **8788** | 唯一监听 HTTP 端口，没有第二个服务端口 |
+| 原生首页 | 上游原生 `frontend/dashboard.html`（`WorkBuddy gateway console`） | 磁盘文件未改；HTTP 响应里只追加一个右下角链接按钮 |
+| 数据面 `/v1/*` | 基座原生 `ChatRoutes` / `ResponsesRoutes` / `MessagesRoutes` 等处理 | 模块**完全不拦截 `/v1`**，流量直达基座原生数据面 |
+| uTLS 指纹桥与代理槽 | 上游原生 `wb-tls-bridge`、账号池与调度器 | 上游 Dockerfile 原样编译打包 |
+| 账号与用量持久化 | 基座原生 `./accounts` 与 `./usage` | 与上游原版目录完全一致 |
 
-### 为什么不会被伪造跳转头绕过门户计量
+## 2. 模块往基座上加什么（只做增量）
 
-- `X-Suite-Internal-Hop` 的值是 `prepare_runtime` 每次启动随机生成的 `secrets.token_urlsafe(32)`，
-  **只写入本进程环境变量 `WB_SUITE_HOP_TOKEN`，绝不写入磁盘上的 `portal.config.json`**。
-- `proxy.py` 的 `_forward_request_headers` 用白名单复制客户端请求头（不含 `X-Suite-Internal-Hop`），
-  外部客户端自带的伪造跳转头在回源前就被丢掉；内部回源时再注入真实令牌。
-- 因此外部用户直接打 `8090/v1/chat/completions` 只能走门户代理；只有门户自己发起的回源才直达网关。
+新增代码集中在 `modules/`：
+- `modules/wbportal/`：用户门户模块包（用户注册登录、邮箱 OTP、TOTP、自助 `sk-wb-` Key、模型广场、用量、套餐与充值、兑换码、邀请、公告、运营后台等 36 个模块 + 前端 `web/`）。
+- `modules/bridge.py`：模块挂载桥，只有约 400 行纯标准库代码。
 
-## 3. Handler 浅实例复用（同 socket 安全调用两套 Handler）
+`backend/wb_proxy.py` 末尾只有一个可选挂钩 `_install_optional_modules()`：
+- 查找同级或上级目录下的 `modules/bridge.py`，不存在（纯上游代码）时直接返回；
+- 若设 `WB_SUITE_SKIP_MODULES=1`，或在 Go 托管 worker 内（`WB_GO_PARENT=1` / `WB_RESIDENT_WORKER=1`），跳过挂载；
+- 否则调用 `modules.bridge.install_handler(Handler)` 替换模块全局 `Handler`。
 
-网关 `Handler` 是完整的 `BaseHTTPRequestHandler` 子类，它依赖：
-- `self.rfile` / `self.wfile` / `self.headers` / `self.command` / `self.path` / `self.client_address`（本请求已有的连接状态）
-- `self.server.server_address`（标准 HTTP 服务器属性）
-- `self.__dict__` 中的连接级状态
+## 3. 同端口路由分配（挂在上游 `Handler` 子类上）
 
-`UnifiedHandler._dispatch_to_gateway` 不执行 `BaseHTTPRequestHandler.__init__`（避免二次读请求行/循环 `handle`），而是：
+`modules/bridge.py` 的 `ModuleGatewayHandler` 继承基座原生 `wb_proxy.Handler`：
 
-1. `inst = wb_proxy.Handler.__new__(wb_proxy.Handler)`，把外层 `self.__dict__` 复制给 `inst`（共享同一条 socket 的 `rfile`/`wfile`）。
-2. 按上游 `handle_one_request` 的约定显式重置网关每请求字段：
-   `key_entry=None`、`_hybrid_verified=False`、`_json_etag=None`、`_json_extra_headers=None`、`_body_consumed=False`。
-   保证 HTTP/1.1 keep-alive 复用连接时，上一请求的登录身份绝不会串到下一请求。
-3. 调用 `inst.do_<method>()`（`HEAD` 请求用内存缓冲捕获响应并只回写响应头）。
-4. 结束后把 `inst.close_connection` 写回外层 `self.close_connection` 并 flush `wfile`，让外层标准 `http.server` 循环正确决定是否保持连接。
+| 请求路径 | 路由去向 | 说明 |
+|---|---|---|
+| `/`、`/dashboard`、`/ui`（GET） | 基座原生 `do_GET` + 注入入口按钮 | 强制 `Accept-Encoding: identity` 拿到未压缩 HTML，在 `</body>` 前插入 `<a href="/portal">用户门户 / 运营模块 →</a>`，重写 `Content-Length`，以 `Connection: close` 返回 |
+| `/panel/*`、`/settings*`、`/accounts*`、`/usage/*`、`/health`、`/realm`、`/v1/*` 等其它一切路径 | **基座原生 Handler（`super()`）** | 原样走基座鉴权与业务逻辑 |
+| `/portal`、`/portal/` | 模块页面 `web/index.html` | 返回前把 `/app.css`、`/app.js`、`/gateway-admin.js`、`/favicon.svg` 引用改写到 `/portal-assets/` 前缀下 |
+| `/portal-assets/*` | 模块静态文件 | 只允许模块 `wbportal/web` 目录内真实文件（realpath 防目录穿越） |
+| `/api/*`（**排除** `/api/external*`） | **模块 API（`wbportal.api.Handler`）** | 上游网关自身只使用 `/api/external/keys` 和 `/api/external/call-records` 两个 `/api` 路径，显式留给基座 |
 
-## 4. 内嵌网关与门户的无环回环依赖
+由此实现零路由冲突：
+- 基座健康检查是 `/health`，模块健康检查是 `/api/health`；
+- 基座用量接口是 `/usage/recent`，模块用量接口是 `/api/usage`；
+- 基座推理入口是 `/v1/*`，模块页面和 JSON API 在 `/portal` 与 `/api/*`。
 
-门户的 `gateway.base_url` 在自动生成的 `portal.config.json` 里写为 `http://127.0.0.1:<本进程端口>`：
-- 门户 `GatewayClient` 调 `/panel/login`、`/settings`、`/accounts` → 走 127.0.0.1 本机 TCP → 被 `UnifiedHandler` 交给网关 `Handler`。
-- 门户 `GatewayClient.models()` 调 `/v1/models` 时同时带 `X-Suite-Internal-Hop` → 直达网关 Handler，不会落入门户自计量代理。
-- 外部用户的 `/v1` 请求进门户代理后，`proxy.py` 用 `http.client.HTTPConnection` 连 `127.0.0.1:<本进程端口>` 并注入跳转头 → 网关 `Handler` 执行推理。因为 `UnifiedHTTPServer` 是多线程服务器（`daemon_threads=True`），调用线程与处理线程不同，不会自死锁。
+## 4. 模块如何复用基座 HTTP socket
 
-## 5. 启动顺序与优雅停机
+- `ModuleGatewayHandler` 本身就是 `GatewayServer` 正常实例化的连接处理器（完整的 `__init__` 和 `handle_one_request`），所以网关分支调用 `super().do_*()` 与上游完全一致。
+- 进入模块 API 分支时，创建一个 `wbportal.api.Handler` 子类的浅实例 `ph`（不重新执行 `BaseHTTPRequestHandler.__init__`），共享当前连接的 `rfile` / `wfile` / `headers` / `client_address` 等属性。
+- **两条必须遵守的隔离规则**（都是实测踩坑后写死的）：
+  1. `ph.__dict__.pop("_headers_buffer", None)`：绝不能把外层连接残留的响应头缓冲带给模块 `_send`，否则并发下会把两份响应头拼进同一帧。
+  2. `POST/PUT/PATCH/DELETE` 响应后强制 `close_connection = True`：门户接口提前返回时若未消费完 body，关连接可杜绝残留字节污染下一轮 keep-alive 解析（GET 已验证 Content-Length 帧严格对齐）。
 
-启动顺序：
-1. `prepare_runtime`：建目录、持久化面板口令/TOTP 密钥、校验管理员密码强度、生成 `portal.config.json`（不含秘密）。
-2. `EmbeddedGatewayRuntime.start()`：在进程内初始化网关运行时（后台调度线程启动，不开端口）。
-3. 构建 `Portal` / `Api` / `UnifiedHTTPServer`，后台线程执行 `httpd.serve_forever()`，此时唯一端口开始接受连接。
-4. 门户 `portal.bootstrap()` 连接 `http://127.0.0.1:<port>` 的内嵌网关（自动创建设备服务 Key、同步配额与模型）。
-5. 设置 `httpd.bootstrap_done = True`（此前 `/api/*` 返回 503 `bootstrapping` 防止半初始化访问），启动门户后台同步。
+## 5. 模块初始化与 Key / 用量闭环
 
-停机（SIGTERM / SIGINT / Windows SIGBREAK）：
-1. `portal.stop_background()` 停门户同步线程；
-2. `httpd.shutdown()` + `server_close()` 关唯一监听 socket；
-3. `store.close()` 关门户 SQLite；
-4. `EmbeddedGatewayRuntime.stop()` 依次停设备令牌供给、上游调度/刷新任务（`_stop_wizard_writers`）、工作线程池（`wb_workers.stop`）与网关存储。
-主线程退出码为 0，进程内没有任何残留非守护线程阻止退出（已在端到端测试中验证）。
+模块后台初始化线程（`name=wb-module-bootstrap`）：
+1. 探测基座 `/health`（每请求记录的真实绑定端口 `_BOUND_PORT`），直到基座 200（最多等 90s）。
+2. 生成模块 `portal.config.json`（落在模块数据目录 `portal-data/` 或容器 `/app/modules-data`，0600，**不含明文密码**），组装 `Store` / `Mailer` / `GatewayClient` / `Portal`。
+3. **先创建 `wbportal.api.Api`**（其内部 `BackupManager` 会安装 `Store` 备份门禁），**再执行 `portal.bootstrap()` 和 `portal.start_background()`**。
+   - 顺序反了会导致 `_loop` 已打开的 SQLite 连接在备份门禁生效时按代次失效被关闭，事务提交报 `Cannot operate on a closed database`（本地与 CI 冒烟均已加入防回归断言）。
+
+运行期协作：
+- **Key 下发**：模块为用户生成 `sk-wb-` Key，通过 `GatewayClient` 调基座回环 `http://127.0.0.1:<基座端口>/settings/save`（带 `deleted_api_key_ids: []` upsert）写进基座 `api_keys`。
+- **模型调用**：用户拿这把 Key 直接请求 `http://<host>:<基座端口>/v1/*`——**基座原生数据面直接鉴权、限并发、执行推理**，不经过模块代理，没有额外一跳性能损耗。
+- **用量回流**：模块配置 `usage.source="http"`，后台按 `usage.poll_seconds`（默认 60s）通过基座 `/usage/recent`（带服务 Key + 面板令牌双认证）拉取各用户 Key 的调用记录入账。因此门户「用量洞察 / 总览」按近一分钟批量更新，而基座原生「用量」页是实时的。
+- **模型目录**：模块 `sync_models` 从基座 `/v1/models`（服务 Key）结合 `/agents/model-selection` 同步，可在模块「模型管理」中配置档位与上下架。
+
+## 6. 面板口令说明
+
+基座拥有网关面板口令（存于 `accounts/settings.json`）。模块 `GatewayClient` 需要面板口令登录基座 `/panel/login` 以调用 `/settings` 等接口：
+- 基座默认面板口令是上游的 `admin`，模块默认使用 `admin` 连接，开箱即用；
+- 若你在基座原生面板里修改了面板口令，同步在 `.env`（或本地启动环境）把 `WB_PANEL_PASSWORD` 设为相同值并重启容器即可。

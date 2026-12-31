@@ -1,423 +1,303 @@
-# 🌐 WorkBuddy2API-Suite · 单进程一体化模型平台
+# 🧩 WorkBuddy2API-Hub · 基座增强版（网关基座 + 门户模块）
 
 [简体中文](README.md) · [English](README_EN.md)
 
 <p>
+  <img alt="base" src="https://img.shields.io/badge/base-WorkBuddy2API--Hub%20v2.9.7-5b45e0">
+  <img alt="port" src="https://img.shields.io/badge/port-8788%20(same%20port)-2496ED">
   <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776AB?logo=python&logoColor=white">
-  <img alt="process" src="https://img.shields.io/badge/process-single%20process-success">
-  <img alt="port" src="https://img.shields.io/badge/listen-1%20port%20(8090)-2496ED">
-  <img alt="api" src="https://img.shields.io/badge/API-OpenAI%20Compatible-412991">
-  <img alt="deps" src="https://img.shields.io/badge/runtime%20deps-stdlib%20only-success">
+  <img alt="module" src="https://img.shields.io/badge/plugin-in--process%20modules-success">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-blue">
   <img alt="ci" src="https://github.com/superarmor998/WorkBuddy2API-Suite/actions/workflows/suite-tests.yml/badge.svg">
 </p>
 
-**把 WorkBuddy2API-Hub 网关和 Workbuddy2API-Hub-Portal 门户真正整合成一个程序：一个进程、一个端口、一套界面、一条命令启动。**
+**以 `workbuddy2api-hub` 网关为基座，把用户门户功能作为模块添加进去。**
 
-这不是把两个项目放进两个容器再用 compose 连起来，也不是用 supervisor 在容器里守两个进程。本项目在源码层面做了**进程内融合**：
+这次架构彻底摆正了主次关系：
 
-- **单进程**：网关运行时在同一个 Python 进程内初始化（账号池、调度器、模型路由、上游转发全部内嵌运行），**不开第二个 HTTP 端口、不启第二个服务进程**。
-- **单端口**：唯一一个 `ThreadingHTTPServer` 监听 `8090`。Web 页面、门户 API、`/v1` 模型调用、网关原生管理路由全走这一个端口。
-- **一套原生界面**：整个站点只有同一套绿色原生 UI，**不用 iframe、不嵌入第二套皮肤**。门户「**运营后台 → 网关控制台**」下直接内置了四个原生管理页：**网关概览**（切出口/看状态）、**模型账号池**（启停/测试/权重/删除直连内嵌网关）、**模型勾选与同步**（勾选网关模型，保存后自动同步到门户模型广场）、**网关参数**（常用开关直写网关）。
-- **一套部署**：仓库根目录只有 **`Dockerfile`** 和 **`docker-compose.yml`** 两个部署文件，只有一个 `app` 服务，只映射一个端口 `8090`，宿主机只有一个 `./runtime` 数据目录。
+- **基座就是上游 `workbuddy2api-hub` 原版**：上游原生启动器 `wb_upgrade.py` / `docker-entrypoint.sh`、原生端口 **8788**、原生首页 `dashboard.html`（WorkBuddy 原生紫色控制台）、原生 `/v1` 数据面、原生 `accounts/` 和 `usage/` 目录、uTLS 指纹桥和双引擎构建——全部保持上游原样。
+- **你的门户功能作为模块挂载到基座进程和同一个端口上**（代码全部在 `modules/` 目录）：新增了 `/portal` 用户门户与运营后台页面、挂载在 `/api/*` 上的模块接口，并在基座原生首页右下角加了一个通往模块的「**用户门户 / 运营模块 →**」按钮。
+- **不抢基座任何核心路由**：`/v1` 模型调用完全由基座原生处理；模块签发的 `sk-wb-` Key 通过基座 `api_keys` 下发后，用户直接调用基座原生 `/v1` 接口，基座自己鉴权、限并发和执行推理。
 
-![WorkBuddy2API-Suite 首页](assets/01-home.png)
+![基座原生控制台与模块入口](assets/01-base-native-dashboard.png)
 
-> **风险提示**：上游网关 README 明确提示自 2026-10-23 起官方收紧非官方客户端拦截。本项目仅供协议学习与个人自用，
-> 请优先使用官方客户端，勿用主账号、勿共享或转售。只导入你本人拥有处置权的账号。
+> 上图就是上游网关**原生首页**（默认面板口令 `admin`，上游原版可改），右下角紫色胶囊按钮「用户门户 / 运营模块 →」是模块注入的唯一入口。点它就在同一端口的 `/portal` 打开你的门户功能模块。
+
+> **风险提示**：上游网关 README 明确提示自 2026-10-23 起官方收紧非官方客户端拦截。本项目仅供协议学习与个人自用，请优先使用官方客户端，勿用主账号、勿共享或转售。只导入你本人拥有处置权的账号。
 
 ---
 
 ## 📑 目录
 
-- [与「分开部署」的区别](#-与分开部署的区别)
-- [功能特性](#-功能特性)
-- [架构原理](#-架构原理)
+- [基座与模块怎么分工](#-基座与模块怎么分工)
+- [架构与路由分配](#-架构与路由分配)
 - [快速开始](#-快速开始)
-- [使用流程](#-使用流程)
+- [默认账号与密码在哪看](#-默认账号与密码在哪看)
+- [模块添加了哪些功能](#-模块添加了哪些功能)
 - [界面预览](#-界面预览)
-- [配置与环境变量](#-配置与环境变量)
-- [仓库结构](#-仓库结构)
-- [集成时修掉的接口缝隙](#-集成时修掉的接口缝隙)
-- [API 摘要](#-api-摘要)
+- [配置说明](#-配置说明)
+- [仓库结构与基座改动](#-仓库结构与基座改动)
 - [测试与 CI](#-测试与-ci)
-- [安全设计](#-安全设计)
 - [已知边界](#-已知边界)
-- [上游基线与许可](#-上游基线与许可)
+- [上游同步与许可证](#-上游同步与许可证)
 - [免责声明](#-免责声明)
 
 ---
 
-## 🆚 与「分开部署」的区别
+## 🧭 基座与模块怎么分工
 
-| 对比项 | 两个项目分开部署 / 双进程拼装 | 本项目（WorkBuddy2API-Suite） |
+| 对比项 | 基座（上游 workbuddy2api-hub） | 挂载的用户功能模块（本仓库新增） |
 |---|---|---|
-| 进程数 | 2 个或 2 组进程树（网关进程 + 门户进程，外加守护器） | **1 个 Python 进程**（容器内 PID 1 就是 `run.py`） |
-| HTTP 监听端口 | 门户 8090 + 网关 8788 两个端口 | **1 个端口（默认 8090）**，连网关 `/health`、`/settings`、`/dashboard` 也都在它上面 |
-| Web 界面 | 门户一套网址 + 网关面板另一个网址/端口 | **一套界面**：网关原生面板内嵌在「运营后台 → 网关控制台」，也可用 `/dashboard` |
-| 部署文件 | 多个 Dockerfile、多个 compose（主用/分离/纯网关） | **只有 `Dockerfile` + `docker-compose.yml`**，只有一个 `app` 服务 |
-| 持久化目录 | 网关 `accounts/`、`usage/` 和门户 `data/` 分开挂卷 | 只有 `./runtime/` 一个目录挂到容器 `/data` |
-| 配置与密钥 | 网关面板口令、门户 `gateway.panel_password` 要手工对齐 | 面板口令自动生成并持久化，同一进程内网关初始化与门户环境变量自动共用 |
-| 用户调用地址 | 自计量和网关直调混用时 `/v1` 容易 503 或双计 | 8090 同端口的 `/v1` 就是统一自计量入口，无需配额外反代规则 |
+| 代码位置 | `backend/`、`frontend/`、`gateway/`、`tools/` | `modules/`（`bridge.py` + `modules/wbportal/`） |
+| 启动方式 | 上游原版 `docker-entrypoint.sh` → `wb_upgrade.py` → `wb_proxy.py`；本地用上游 `start-wb-proxy.*` | 不单独启动：基座 `wb_proxy.py` 启动时自动加载模块挂钩 |
+| 监听端口 | 基座端口，默认 **8788** | 不监听任何端口，直接挂在基座 HTTP 服务上 |
+| 首页 `/` | 上游原生 `dashboard.html`（WorkBuddy 原生面板） | 仅在 HTML 响应尾部加一个 `/portal` 入口按钮（不改源文件） |
+| 数据面 `/v1/*` | **基座原生处理**（支持 OpenAI Chat/Responses、Anthropic Messages 等） | **完全不接管 `/v1`** |
+| 基座管理接口 | `/panel/*`、`/settings*`、`/accounts*`、`/usage/*`、`/health` 全归基座 | 通过基座回环地址调用基座已有接口同步 Key、模型和用量 |
+| 账号与用量目录 | `./accounts`、`./usage`（与上游完全一致） | 独立放 `./portal-data`（模块 SQLite、邮件文件、备份，不混进基座目录） |
+| 新增页面 | — | `/portal`（用户注册登录、自助 Key、模型广场、用量、套餐充值、运营后台） |
+| 新增 API | 仅保留基座自己的 `/api/external/*` | `/api/*`（除 `/api/external/*`），由模块业务层处理 |
 
 ---
 
-## ✨ 功能特性
-
-| 类别 | 能力 | 说明 |
-|---|---|---|
-| **网关内核（上游 v2.9.7）** | 多出口模型路由 | 聚合 WorkBuddy（国际版/国内版）、CodeArts、小浣熊 Raccoon；OpenAI Chat / Responses（及可选 Anthropic Messages） |
-| | 多账号池与故障转移 | 账号池配额轮转、冷却切换、自动故障转移；网关凭证只从本地 `runtime/accounts` 读取 |
-| | 代理与出口控制 | 账号独立 HTTP/SOCKS5 代理槽、设备指纹隔离、出口 realm 管理 |
-| | 自动签到与福利任务 | 国内版成长任务与运营福利、国际版签到、CodeArts 自动签到（需真人操作的任务只提示） |
-| **门户控制面** | 用户与认证 | 邮箱注册、邮箱 OTP 二次验证、可选 TOTP 两步验证、登录信任设备与 IP |
-| | `sk-wb-` Key 管理 | 按用户开通、多 Key 创建/启停/轮换/删除、查看明文需 step-up 邮箱验证 |
-| | 模型广场 | 网关模型目录自动同步到门户，按推理/视觉/工具调用能力筛选，一键复制模型 ID |
-| | 用量与配额 | 积分账本、月度额度、30 天消耗曲线、按 Key/模型过滤的调用明细 |
-| | 套餐与商业化 | Free/Plus/Pro/Ultra 套餐、加量包、兑换码、支付宝与知微支付模块（可配）、站点公告、邀请奖励 |
-| | 运营后台 | 用户管理、模型管理、网关连接与连通性、渠道与回退池、支付管理、系统设置、邮件、SQLite 在线备份与恢复、审计日志 |
-| **一体化自计量代理** | `/v1` 统一入口与计费 | 客户端把 Base URL 填成 `http://<host>:8090/v1`：门户先校验 Key、限流（RPM/TPM/TPD）和并发，再转内嵌网关并从响应 usage 记账扣积分 |
-
----
-
-## 🏗️ 架构原理
+## 🏗️ 架构与路由分配
 
 ```
-客户端 / 浏览器
-  │  只访问一个地址：http://<host>:8090
+浏览器 / 客户端
+  │  只访问基座的一个端口（默认 8788）
   ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│  唯一进程：python run.py（Python 3.12）                             │
-│                                                                     │
-│  ┌─ EmbeddedGatewayRuntime（backend/wb_embedded.py）                 │
-│  │   进程内初始化 wb_proxy 运行时：账号池/调度/模型目录/TLS 配置/后台任务│
-│  │   ★ 不监听任何端口、不 fork 子进程                                  │
-│  │   ★ 提供原生处理类 wb_proxy.Handler                                 │
-│  │                                                                    │
-│  └─ UnifiedHTTPServer（唯一 ThreadingHTTPServer，监听 8090）           │
-│       入口处理器 UnifiedHandler 按规则分发：                          │
-│       • 门户静态页与 /api/*（除 /api/external）→ 门户 Handler          │
-│       • 外部用户 /v1/*（sk-wb- Key）→ 门户自计量代理                   │
-│           └─ 内部回源 127.0.0.1:8090/v1/*（带每次启动随机的跳转令牌）  │
-│                → 网关 Handler（同端口直达，不会递归回代理）            │
-│       • 网关面板与原生路由 /dashboard、/settings、/accounts、/health…  │
-│           以及原生面板带 X-Panel-Token 的 /v1/models → 网关 Handler    │
-└─────────────────────────────────────────────────────────────────────┘
-                          │
-                          ▼
-          持久化目录（宿主机 ./runtime ↔ 容器 /data）
-          accounts/  portal/portal.db  outbox/  secrets/  usage/
+┌────────────────────────────────────────────────────────────────────┐
+│  基座：上游 WorkBuddy2API-Hub 网关进程（wb_proxy.py / 默认 Python 引擎）│
+│  ├─ uTLS 指纹桥子进程（上游原生，内网随机回环端口）                   │
+│  ├─ 原生账号池 / 调度器 / 代理槽 / 设置                               │
+│  │                                                                 │
+│  └─ GatewayServer（基座原生监听 :8788）                              │
+│       Handler = ModuleGatewayHandler（继承上游原生 Handler）          │
+│         ├─ / 、/dashboard、/ui    → 基座原生 HTML + 注入模块按钮       │
+│         ├─ /v1/*                 → 基座原生推理数据面（不经过模块）    │
+│         ├─ /settings /panel 等    → 基座原生管理面                    │
+│         ├─ /api/external/*       → 基座原生外部接口                   │
+│         │                                                          │
+│         ├─ /portal 与 /portal-assets/* → 模块前端静态资源              │
+│         └─ /api/*（非 external）      → 模块 wbportal.Api 处理         │
+└────────────────────────────────────────────────────────────────────┘
+           ▲                              │
+           │  用户拿模块签发的 sk-wb- Key   │ 模块内部回环 127.0.0.1:8788
+           │  直接调基座 /v1/*             │ ① /settings/save 下发 Key（upsert）
+           └──────────────────────────────┤ ② /usage/recent 拉取用量入账
+                                          │ ③ /v1/models + model-selection 同步模型
+                                          ▼
 ```
 
-更多底层细节（浅实例 `Handler` 状态隔离、跳转头防伪造、启动就绪门与停机清理顺序）见
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+详细的路由表、浅实例状态隔离（`_headers_buffer` 清理、非 GET 关连接防残留）、初始化顺序（先装 BackupManager 门禁再启动后台循环）见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ---
 
 ## 🚀 快速开始
 
-### 方式一：Docker Compose（一条命令，唯一方式）
+### 方式一：Docker Compose（基座单服务，一条命令）
 
-要求：Docker Engine 20.10+ 与 Docker Compose v2（无需 buildx，纯 Python 镜像单阶段构建，十几秒即可构建完成）。
+要求：Docker Engine 20.10+ 与 Docker Compose v2（无需 buildx；兼容有/无 buildx 的 builder）。
 
 ```bash
 git clone https://github.com/superarmor998/WorkBuddy2API-Suite.git
 cd WorkBuddy2API-Suite
 
-cp .env.example .env      # 默认全空也能直接跑；按需填写端口或密码
+cp .env.example .env       # 默认配置开箱可用
 docker compose up -d --build
+# 国内网络构建慢时默认 .env 已带 GOPROXY=https://goproxy.cn,direct
 ```
 
-启动完成后的唯一入口（默认）：
+部署完就一个容器 `wb-proxy-suite`（compose 服务名 `wb-proxy`，与上游一致），只映射一个端口（默认 `8788`）：
 
-| 地址 | 用途 |
-|---|---|
-| `http://127.0.0.1:8090` | 平台主界面（用户前台 + 运营后台 + 内嵌网关控制台） |
-| `http://127.0.0.1:8090/v1` | 给用户的 OpenAI 兼容 API Base URL（配合 `sk-wb-` Key） |
-| `http://127.0.0.1:8090/dashboard` | 网关原生面板直达地址（与上面同一端口；也可直接在门户「运营后台 → 网关控制台」内嵌页操作） |
-| `./runtime/` | 唯一宿主机持久化目录（映射容器 `/data`） |
+| 入口 | 默认地址 | 说明 |
+|---|---|---|
+| **基座原生控制台（首页）** | `http://127.0.0.1:8788/` | 上游原版面板；右下角有「用户门户 / 运营模块 →」按钮 |
+| **用户门户与运营模块** | `http://127.0.0.1:8788/portal` | 也可点首页右下角按钮进入 |
+| **模型 API Base URL** | `http://127.0.0.1:8788/v1` | 基座原生 `/v1` 接口（模块签发的 Key 直接可用） |
 
-### 方式二：本地源码直跑（无需 Docker）
+### 方式二：本地直接跑上游网关（无需 Docker）
 
-要求：Python 3.9+（建议 3.12），无需 `pip install` 任何运行时依赖（网关只用标准库）。
+用上游原生的启动脚本或启动器，模块挂钩在 `wb_proxy.py` 内自动生效：
 
 ```bash
-# Windows：双击 start-suite.bat，或
-python -X utf8 run.py
+# Windows：双击上游原版启动脚本（根目录原文件）
+start-wb-proxy.bat
 
 # Linux / macOS：
-chmod +x start-suite.sh
-./start-suite.sh
+./start-wb-proxy.sh
+
+# 或直接调上游启动器（默认端口 8788）：
+python -X utf8 backend/wb_upgrade.py --accounts-dir ./accounts --usage-dir ./usage
 ```
 
-指定端口或数据目录：
+访问 `http://127.0.0.1:8788/`（基座原生首页）和 `http://127.0.0.1:8788/portal`（模块页面）。
+本地运行时模块数据默认存到 `./portal-data/`，基座账号与用量仍在 `./accounts` 与 `./usage`（与上游源码运行习惯一致；如上游脚本使用 `data/` 子目录，以基座自身日志输出的 store 路径为准）。
 
-```bash
-python run.py --port 18090 --data-dir ./runtime
-python run.py --check     # 只检查配置与目录，不启动
-```
+### 导入模型账号
 
-### 首次登录信息在哪看
-
-1. **门户管理员**：
-   - 如果在 `.env` 填了 `SUITE_ADMIN_PASSWORD`：用 `SUITE_ADMIN_EMAIL`（默认 `admin@portal.local`）和它登录。
-   - 留空（默认）：自动生成初始密码写入 `runtime/portal/bootstrap-admin.txt`，并强制首次登录修改：
-     ```bash
-     cat runtime/portal/bootstrap-admin.txt
-     ```
-   - 邮箱验证码：默认邮件后端是 `file`，邮件落盘在 `runtime/outbox/*.txt`（内网开箱免配 SMTP）：
-     ```bash
-     ls -t runtime/outbox/ | head -1 | xargs -I{} cat runtime/outbox/{}
-     ```
-   - 公网使用请把 `SUITE_SMTP_BACKEND` 改为 `smtp`，在 `suite.json` 中填 SMTP 主机/账号并用环境变量 `WB_PORTAL_SMTP_PASSWORD` 提供授权码。
-
-2. **网关原生面板口令**（内嵌页里导入账号时需要）：
-   ```bash
-   cat runtime/secrets/panel_password
-   ```
-   （若在 `.env` 里设了 `SUITE_PANEL_PASSWORD`，口令就是它。）
+在基座原生面板 `http://127.0.0.1:8788/` 登录（上游默认口令 `admin`），在「账号」页导入/登录你自己的 WorkBuddy 账号——这一步与纯上游网关完全一样。导完后模块的「模型广场」会自动同步基座模型目录。
 
 ---
 
-## 📋 使用流程
+## 🔑 默认账号与密码在哪看
 
-1. **启动服务**：`docker compose up -d --build`（或本地 `python run.py`）。
-2. **进入主界面并登录管理员**：`http://<服务器>:8090`，从 outbox 或 SMTP 邮件拿验证码登录。
-3. **配置模型账号池**：左栏进「运营后台 → 网关控制台 → 模型账号池」，这里直接显示内嵌网关的实时账号，可启停、测试、调权重（不需要面板口令）。
-   - **第一次用 OAuth 网页登录导入新账号**：打开同一端口的 `http://<服务器>:8090/dashboard`（原生页首次 OAuth 流程入口），用网关面板口令（`runtime/secrets/panel_password` 或 `.env` 里的 `SUITE_PANEL_PASSWORD`）进入后完成账号登录导入；导完后回「模型账号池」即可全程在 Suite 原生页管理。
-4. **勾选模型并自动上架**：进入「网关控制台 → 模型勾选与同步」，勾选要让用户看到的模型，点「**保存勾选并同步到模型广场**」——程序会同时写入网关模型限制和门户模型目录，用户侧「模型广场」立即更新，无需再手工跑同步。
-5. **开通用户 Key 并调用模型**：在「账户中心」或注册普通用户拿到 `sk-wb-` Key；客户端配置：
-   - **Base URL**：`http://<服务器>:8090/v1`（门户「接入指南」页自动展示正确地址和 Python/curl/Node 示例）
-   - **API Key**：`sk-wb-...`
-   - **Model**：模型广场里复制的模型 ID
+注意本项目有**两套独立的登录体系**，互不替代：
+
+| 登录体系 | 默认账号 / 口令 | 怎么查 |
+|---|---|---|
+| **基座原生面板**（`/` 或内嵌提示处） | 口令默认上游的 **`admin`**（若在 `.env` 设了口令或之前预设过则以那个为准） | 在 `.env` 里查 `WB_PANEL_PASSWORD`；或在服务器上 `<账号目录>/settings.json` 看是否默认（不要改库文件，直接页面改密后同步 `.env`） |
+| **模块管理员**（`/portal` 登录页） | 邮箱默认 `admin@portal.local`；密码来自 `.env` 的 `WB_MODULE_ADMIN_PASSWORD` | 若 `.env` 留空：自动生成，查看 `cat portal-data/bootstrap-admin.txt`（首登强制改密） |
+| **模块登录邮箱验证码** | 默认发信后端 `file` | `ls -t portal-data/outbox/ \| head -1 \| xargs -I{} cat portal-data/outbox/{}`（Windows PowerShell 看 `portal-data\outbox` 里最新 `.txt`） |
+
+**改了基座面板口令后记得同步一件事**：把 `.env` 里的 `WB_PANEL_PASSWORD` 改成同一个新口令，执行 `docker compose up -d` 重启。否则模块后台同步 Key 到基座时会被基座判 401（模块用户登录和 `/portal` 页面浏览本身不受影响）。
+
+---
+
+## ✨ 模块添加了哪些功能
+
+以下是你的门户功能模块（挂载在 `/portal` + `/api/*`）为基座补充的能力：
+
+| 模块功能 | 说明 |
+|---|---|
+| 👤 **用户注册与登录** | 邮箱注册 + 邮箱 OTP 验证、密码 + 邮箱 OTP 二次登录、可选 TOTP 两步验证、登录信任设备/IP |
+| 🔑 **自助 API Key** | 每个用户独立开通 `sk-wb-` Key，支持多 Key 创建、启停、轮换、删除、查看明文（需 step-up 邮箱验证，每日限额） |
+| 🔗 **与基座 Key 打通** | 模块签发的 `sk-wb-` Key 自动通过基座 `/settings/save`（upsert，`deleted_api_key_ids: []`）写入基座 `api_keys`，基座原生 `/v1` 直接认可 |
+| 🏪 **模型广场** | 从基座 `/v1/models` + 勾选清单同步模型目录，按推理/视觉/工具调用筛选、一键复制模型 ID；管理员可设档位与上下架 |
+| 📊 **用量洞察** | 用户维度的积分消耗、月度额度、30 天曲线、调用明细（通过基座 `/usage/recent` 定时归集到用户名下） |
+| 💳 **套餐与充值** | Free / Plus / Pro / Ultra 套餐、加量包、兑换码、支付宝与知微支付通道代码模块（按需启用） |
+| 🎁 **邀请与公告** | 邀请码、首次成功调用奖励、站点公告展示 |
+| 🛠️ **运营后台** | 用户管理、模型管理、网关连接（连的就是同一个基座）、渠道配置、回退池、支付订单/通道、兑换码、系统设置、SQLite 备份与恢复、审计日志 |
+| 🧭 **网关控制台页** | 模块后台「网关控制台」提供网关概览、模型账号池管理、模型勾选同步与常用参数页（通过后端 `gw_bridge` 调基座管理接口，面板令牌只留在后端） |
+
+基座本身的功能（多账号池、出口隔离、代理槽、签到福利任务、uTLS 指纹桥、原生模型目录与看板、Python/Go 双引擎源码）原封不动全部保留。
 
 ---
 
 ## 🖥️ 界面预览
 
-以下 15 张截图全部来自本项目在 `127.0.0.1` 上的 Docker 实测部署
-（容器 `wb-suite`，`docker top` 实测只有 1 个 Python 进程，只发布 `18091->8090` 一个端口），无 mock。
-截图时上游测试机原有账号令牌处于未就绪状态，模型广场展示网关目录模型；推理可用性以你导入的有效账号为准。
+以下 9 张截图来自 `127.0.0.1` 上的 Docker 实测部署（基座容器端口 `8788` 映射宿主机 `18088`，模块挂在同一端口）。截图时上游测试机导入的账号令牌处于异常/停用状态，模型广场展示网关目录模型。
 
-### 1. 首页
+### 1. 基座原生首页（上游原版 WorkBuddy 控制台 + 右下角模块入口按钮）
 
-![首页](assets/01-home.png)
+![基座原生首页](assets/01-base-native-dashboard.png)
 
-### 2. 登录与邮箱验证码
+### 2. 点击入口按钮打开的模块落地页（`/portal`）
 
-| 密码登录 | 邮箱 OTP |
+![模块落地页](assets/02-module-landing.png)
+
+### 3. 模块登录页与登录后总览（`/portal#/dashboard`）
+
+| 模块登录页 | 模块用户总览 |
 |---|---|
-| ![登录](assets/02-login.png) | ![OTP](assets/03-otp.png) |
+| ![模块登录](assets/03-module-login.png) | ![模块总览](assets/04-module-dashboard.png) |
 
-### 3. 用户总览
+### 4. 模块模型广场、账户 Key 与套餐
 
-![总览](assets/04-dashboard.png)
+| 模型广场（同步自基座） | 账户中心 Key | 套餐与充值 |
+|---|---|---|
+| ![模型广场](assets/05-module-models.png) | ![账户中心](assets/06-module-account-keys.png) | ![套餐](assets/07-module-billing.png) |
 
-### 4. 模型广场与账户 Key 中心
+### 5. 模块运营后台
 
-| 模型广场 | 账户中心（已自动开通主 Key） |
+| 模块运营概览 | 模块用户管理 |
 |---|---|
-| ![模型广场](assets/05-models.png) | ![账户中心](assets/06-account-keys.png) |
-
-### 5. 用量洞察与套餐充值
-
-| 用量洞察 | 套餐与充值 |
-|---|---|
-| ![用量](assets/07-usage.png) | ![套餐](assets/08-billing.png) |
-
-### 6. 接入指南（自动生成的单端口 Base URL）
-
-![接入指南](assets/09-docs.png)
-
-### 7. 运营后台
-
-| 运营概览 | 模型管理 |
-|---|---|
-| ![运营概览](assets/10-admin-overview.png) | ![模型管理](assets/11-admin-models.png) |
-
-### 8. 原生一体化「网关控制台」（无 iframe，同一套界面）
-
-门户「运营后台 → 网关控制台」由 4 个原生页面组成，外观与交互和门户完全同一套设计，前端只调用同源的 `/api/admin/gateway/*`（需要门户 admin 会话 + CSRF），由后端桥接进程内网关管理接口，网关面板令牌只留在后端、绝不传给浏览器。
-
-**网关概览**（内嵌网关状态、账号就绪数、一键切换默认出口）：
-
-![网关概览](assets/12-admin-gateway-overview.png)
-
-**模型勾选与同步**（勾选网关可提供的模型，保存后自动写网关并触发门户模型同步）：
-
-![模型勾选与同步](assets/13-admin-gateway-selection.png)
-
-**模型账号池**（直接操作内嵌网关账号池的启停、连通测试、权重与删除）：
-
-![模型账号池](assets/14-admin-gateway-accounts.png)
-
-**网关参数**（可用性过滤、池隔离、协议入口与故障回退开关直写网关）：
-
-![网关参数](assets/15-admin-gateway-settings.png)
+| ![运营概览](assets/08-module-admin-overview.png) | ![用户管理](assets/09-module-admin-users.png) |
 
 ---
 
-## ⚙️ 配置与环境变量
+## ⚙️ 配置说明
 
-完整说明见 **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)**。常用环境变量（写在 `.env`）：
+完整环境变量表见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。`.env` 中最常用的几项：
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `SUITE_PUBLISH_PORT` | `8090` | Docker 映射到宿主机的对外端口（只映射这一个端口） |
-| `SUITE_PORT` | `8090` | 程序监听端口（本地直跑改端口用它） |
-| `SUITE_PUBLIC_URL` | 空 | 对外访问地址（如 `http://192.168.1.10:8090` 或 `https://api.example.com`），填了开启严格 Host/Origin 校验 |
-| `SUITE_OPEN_HOST` | `true` | 未填 `public_url` 时允许任意 Host（内网默认；公网建议填 `public_url`） |
-| `SUITE_SITE_NAME` | `WorkBuddy2API-Suite` | 站点名称 |
-| `SUITE_ADMIN_EMAIL` | `admin@portal.local` | 管理员邮箱 |
-| `SUITE_ADMIN_PASSWORD` | 空（自动生成） | 管理员初始密码，不能与邮箱账号部分同名 |
-| `SUITE_PANEL_PASSWORD` | 空（自动生成） | 网关原生面板口令（存于 `runtime/secrets/panel_password`） |
-| `SUITE_SMTP_BACKEND` | `file` | `file`（验证码写 `runtime/outbox`）/ `smtp` / `console` |
+| `PUBLISH_PORT` | `8788` | 基座对外端口（容器内基座固定 8788） |
+| `WB_GATEWAY_ENGINE` | `python` | 基座引擎；`python` 时模块进程内挂载（`go` 原生模式不挂载模块，见已知边界） |
+| `WB_PANEL_PASSWORD` | `admin`（模块兜底） | 基座面板口令，改基座面板密码后同步改这里 |
+| `WB_MODULE_ADMIN_EMAIL` | `admin@portal.local` | 模块管理员邮箱 |
+| `WB_MODULE_ADMIN_PASSWORD` | 空（自动生成） | 模块管理员初始密码 |
+| `WB_MODULE_PUBLIC_URL` | 空 | 留空时模块按请求 Host 自动推导（IP 和域名访问都方便）；填固定域名时开启严格 Host/Origin 校验 |
+| `WB_MODULE_SMTP_BACKEND` | `file` | `file`（验证码写 `portal-data/outbox`）/ `smtp` / `console` |
 | `WB_PORTAL_SMTP_PASSWORD` | 空 | SMTP 授权码 |
 
-需要修改 SMTP 主机、注册默认额度、新模型是否默认上架等细项时，放一份 `suite.json`（参考 `config/suite.example.json`）
-到 `/app/suite.json`（可挂载只读卷）或本地当前目录。注意 `host` / `port` 只有一个，没有网关独立端口配置。
-
 ---
 
-## 🗂️ 仓库结构
+## 🗂️ 仓库结构与基座改动
 
 ```
-├─ run.py                         # ★ 唯一启动入口（单进程：内嵌网关 + 门户 + 统一端口）
-├─ Dockerfile                     # ★ 唯一 Dockerfile（单阶段 python:3.12-alpine，无 Go 编译）
-├─ docker-compose.yml             # ★ 唯一 compose（只有一个 app 服务、只映射 8090 一个端口）
-├─ start-suite.bat / .sh          # 本地免 Docker 启动脚本（直接调 run.py）
-├─ VERSION                        # 1.0.0
-├─ .env.example                   # 环境变量模板
-├─ config/suite.example.json      # suite.json 配置模板
-├─ suite/                         # 单进程融合层（纯标准库）
-│  ├─ __main__.py                 # 支持 python -m suite
-│  ├─ config.py                   # 单端口统一配置（load_config）
-│  ├─ bootstrap.py                # 目录、持久化密钥、跳转令牌、门户内存配置生成
-│  ├─ app.py                      # UnifiedHandler 路由分发 + UnifiedHTTPServer + SingleProcessApp 生命周期
-│  ├─ healthcheck.py              # 同一端口上探测 /api/health 与 /health
-│  └─ tests/
-│     ├─ test_config.py           # 单端口配置与校验单测
-│     ├─ test_bootstrap.py        # 单端口配置生成与秘密不落盘单测
-│     └─ smoke_fusion.py          # 子进程跑 run.py 的单进程端到端测试（20 项断言）
-├─ backend/                       # 网关 Python 运行时
-│  ├─ wb_embedded.py              # ★ 新增：进程内网关运行时加载器（不开 socket、不启子进程）
-│  ├─ wb_proxy.py                 # 上游网关主模块（含 wb_proxy.Handler 与运行时 bootstrap）
-│  └─ wb_*.py                     # 上游网关其余模块（含集成补丁 wb_management_settings / wb_management_http）
-├─ frontend/                      # 上游网关原生面板 dashboard.html 与 web/
-├─ portal/
-│  └─ wbportal/                   # 门户包（含 api.py / service.py 与原生后台桥接 gw_bridge.py）
-│     └── web/                    # 门户前端（app.js 新增内嵌「网关控制台」页）
-├─ gateway/                       # 上游 Go 源码（仅作上游参考保留，不参与一体化运行时与镜像构建）
-├─ tools/wb-tls-bridge/           # 上游 uTLS 桥源码与第三方许可证文本
-├─ tests/                         # 上游完整测试套件（531 个测试文件）
-├─ assets/                        # README 的 15 张实测截图
-├─ docs/
-│  ├─ ARCHITECTURE.md             # 单进程路由与 Handler 隔离原理
-│  ├─ CONFIGURATION.md            # 配置全参考
-│  ├─ UPSTREAM_SYNC.md            # 上游同步指南
-│  └─ upstream/                   # 上游 README/AGENTS/LICENSE/原配置归档
-├─ UPSTREAM_BASE.md               # 精确基线 commit 与本地改动清单
-├─ LICENSE / NOTICE / THIRD_PARTY_NOTICES.md
-└─ .github/workflows/suite-tests.yml # CI（单测 + 单进程冒烟 + 上游回归）
+├─ Dockerfile                     # 上游原版 Dockerfile + 一行 COPY modules/ + Go 构建 GOPROXY/旧 builder 兼容参数
+├─ docker-entrypoint.sh           # 上游原版入口脚本（未改）
+├─ docker-compose.yml             # 上游原版单服务 wb-proxy（端口 8788），加模块数据卷与 WB_MODULE_* 环境变量
+├─ start-wb-proxy.bat / .sh 等    # 上游原版本地启动脚本（原样可用，自动挂模块）
+├─ backend/
+│  ├─ wb_proxy.py                 # 上游原版 + 末尾一处可选挂钩 _install_optional_modules()（无 modules/ 时等同纯上游）
+│  ├─ wb_management_settings.py   # 本地小补丁：account_pool 与 pool_separation_enabled 兼容映射
+│  └─ wb_management_http.py       # 本地小补丁：/accounts 纯面板令牌可用并补 realm/models 字段
+├─ frontend/                      # 上游原版面板与静态文件（未改）
+├─ gateway/                       # 上游原版 Go 网关源码（未改）
+├─ tools/                         # 上游原版工具与 uTLS 桥源码（未改）
+├─ modules/                       # ★ 用户添加的功能模块（全部是新增文件）
+│  ├─ bridge.py                   #   模块挂载桥：Handler 包装、/portal 与 /api 路由、入口按钮注入、后台初始化
+│  ├─ config.example.json         #   模块配置样例说明
+│  ├─ wbportal/                   #   门户业务模块包（36 个模块 + 前端 web/）
+│  └─ tests/                      #   模块单测与「基座+模块」端到端冒烟测试
+├─ tests/                         # 上游完整测试套件（未改，直接可跑）
+├─ assets/                        # README 的 9 张实测截图
+├─ docs/                          # 架构、配置、上游同步指南与上游原文归档
+├─ UPSTREAM_BASE.md               # 基线 commit 与全部本地改动明细
+└─ .github/workflows/suite-tests.yml # CI
 ```
 
----
-
-## 🧩 集成时修掉的接口缝隙
-
-除了把两个程序合并进一个进程和一个端口，源码级融合也修掉了两侧原版本之间实测存在的接口问题：
-
-| # | 原问题 | 本仓库修复 |
-|---|---|---|
-| 1 | 门户渠道配置读写 `account_pool`，上游只有 `pool_separation_enabled` | 网关 `wb_management_settings.py` 双向映射，门户 `gateway.py` 兼容读取 |
-| 2 | 统一模型映射只写映射不开上游 `unified_models_enabled` 开关，且小写 key 读回比对失败 | 门户 `save_unified_models` 同步开启开关并按小写 key 比较 |
-| 3 | `/accounts` 只带面板令牌被上游二次鉴权挡成 401 | 网关 `_get_accounts` 改为面板令牌或 API Key 任一有效即放行 |
-| 4 | `/accounts` 缺 `models` 和 `realm`，账号 `poolScope` 与门户 `scope` 字段不一致 | 网关补 `realm`/`models`，门户兼容 `poolScope` |
-| 5 | 门户 realm 白名单缺上游支持的 `raccoon` | `config.py`、`gateway_admin.py` 加入 `raccoon` |
-| 6 | 网关未保存勾选模型时门户把目录过滤成 0 个 | 门户 `_sync_models` 只在勾选非空时过滤 |
-| 7 | 系统代理开启且未配内网绕过时，门户 `urllib` 把 `127.0.0.1` 管理请求发给代理导致 502 | 门户 `_raw` 对回环/私网强制 `ProxyHandler({})` 直连 |
-| 8 | 同端口融合下：外部 `/v1` 代理回源可能递归回门户、原生面板 `/v1/models` 因面板令牌被剥离而 401 | 随机跳转令牌区分内外部回源（防递归且不可伪造）；`X-Panel-Token` 请求直达网关；原生管理页由 `/api/admin/gateway/*` 后端桥接 |
-
-全部改动文件与原因明细见 [UPSTREAM_BASE.md](UPSTREAM_BASE.md)。
-
----
-
-## 📡 API 摘要
-
-**统一监听在唯一端口 `8090` 上：**
-
-| 路径 | 处理方 | 说明 |
-|---|---|---|
-| `GET /v1/models` | 外部 `sk-wb` Key → 门户代理；带 `X-Panel-Token` → 网关 | OpenAI 模型列表 |
-| `POST /v1/chat/completions` / `/v1/responses` / `/v1/messages` | 门户自计量代理 → 内嵌网关 | 模型调用（Bearer `sk-wb-...`） |
-| `/api/auth/*`、`/api/me`、`/api/models`、`/api/keys/*`、`/api/usage*`、`/api/payment/*` | 门户 | 门户前台接口 |
-| `/api/admin/*` | 门户（admin） | 运营后台接口 |
-| `/dashboard`、`/panel/*`、`/settings*`、`/accounts*`、`/usage/*`、`/health`、`/realm` | 内嵌网关 | 网关原生面板与管理接口（同端口，面板口令换 `X-Panel-Token`） |
+**只给基座打了 4 处极小改动**（见 [UPSTREAM_BASE.md](UPSTREAM_BASE.md)），除此之外基座目录与上游 `workbuddy2api-hub` 一致。如果把 `modules/` 目录删掉（或设环境变量 `WB_SUITE_SKIP_MODULES=1`），基座行为和纯上游网关完全一致。
 
 ---
 
 ## ✅ 测试与 CI
 
-本地验证命令：
-
 ```bash
-# 1. 配置与装配单测
-python -m unittest suite.tests.test_config suite.tests.test_bootstrap -v
+# 1. 模块配置单测
+python -m unittest modules.tests.test_bridge -v
 
-# 2. 单进程端到端冒烟（独立子进程运行 run.py）
-python -X utf8 suite/tests/smoke_fusion.py
+# 2. 基座+模块端到端冒烟：启动的是上游原生 wb_upgrade.py，不是自定义服务
+python -X utf8 modules/tests/smoke_module_mount.py
 
-# 3. 上游回归（settings / accounts）
+# 3. 上游基座回归
 python tests/run_all.py settings --jobs 4
 python tests/run_all.py accounts --jobs 4
 ```
 
 本版本实测结果：
 
-- 融合单测：**4 passed, 0 failed**。
-- 单进程冒烟：**20 项断言全部 PASS**，关键证据：
-  - 独立子进程 `run.py` 只监听一个端口，网关 `/health`、`/dashboard`、`/settings`、`/accounts` 与门户 `/api/*` 同端口同时 200；
-  - 原生面板带 `X-Panel-Token` 调 `/v1/models` 直达网关返回 200；
-  - 用户 `sk-wb-` Key 经同端口自计量代理访问 `/v1/models` 返回 200 无递归；
-  - 伪造 `X-Suite-Internal-Hop` 头 + 错误 Key 仍返回 **401**（绕不过门户）；
-  - 发送停机信号后**进程以退出码 0 干净退出，唯一监听端口完全释放**。
-- 上游回归：`settings` **10 passed**、`accounts` **7 passed**（含 JS），0 failed 0 skipped。
-- 220 Docker 实测：`docker compose up -d --build` 后容器 `healthy`，`docker top` 仅 **1 个** Python 进程，
-  端口仅 **`18091->8090` 一个映射**，`/api/health`、网关 `/health`、`/dashboard` 全在同端口 200。
-
----
-
-## 🔒 安全设计
-
-- **端口收敛**：只监听一个端口；没有第二个管理端口暴露风险。网关敏感路由仍由网关自身 `X-Panel-Token` 鉴权保护。
-- **秘密不落盘**：网关面板口令、TOTP 密钥、门户会话密钥管理遵循各自安全机制；内部跳转令牌每次启动随机生成，只在内存/环境变量中，配置文件（0600）里不含任何口令或跳转令牌。
-- **不可绕过计量**：外部客户端自带的 `X-Suite-Internal-Hop` 不会进入上游（代理白名单剥离 + 令牌不匹配），伪造跳转头会被打回门户鉴权。
-- **口令与 Key**：scrypt 密码哈希、PBKDF2 网关面板口令哈希、用户 `sk-wb-` Key 只存摘要、敏感操作邮箱 step-up、可选 TOTP。
-- **回环不走代理**：内部管理 HTTP 强制直连 `127.0.0.1`，不受宿主机系统代理配置干扰。
-- **停机彻底**：不残留子进程或孤儿监听 socket（上游原有看板里的「关闭网关」按钮在本模式下只清理内部会话或按上游接口提示，主服务生命周期由 `docker stop` / 进程信号统一管理）。
+- 模块单测：通过。
+- 基座+模块冒烟：**15 项断言全 PASS**，覆盖：
+  - 上游 `wb_upgrade.py` 启动在单一端口就绪；基座首页保持原生 `panelPwdInput` 面板并含 `href="/portal"` 注入按钮；
+  - `/portal` 与 `/portal-assets/app.js` 同端口正常加载；`/api/public/config` 返回模块配置且模型 Base URL 指向同端口基座 `/v1`；
+  - 基座自身 `/api/external/*` 未被模块抢占；
+  - 模块 OTP 登录、step-up 建 `sk-wb-` Key，**直接调基座原生 `/v1/models` 返回 200** 且 Key 真实写入基座 `api_keys`；
+  - 全部运行日志无 `closed database` 异常；停机后端口释放无孤儿进程。
+- 并发回归实测：浏览器同页 30 个并发模块 API 请求全部返回合法 JSON（验证 `_headers_buffer` 隔离修复）。
+- 上游回归：`settings` 10 项、`accounts` 7 项（含 JS）0 failed 0 skipped（与上游一致，推送后 CI 自动复核）。
 
 ---
 
 ## 📌 已知边界
 
-- **运行时引擎**：进程内内嵌的是网关 Python 引擎（原生稳定推荐），一体化镜像不编译 Go 二进制（`gateway/` 源码保留仅供参考）；出站 TLS 指纹在 `auto` 下回退使用 Python/OpenSSL。如果强依赖 uTLS 指纹桥二进制，本项目一体化单进程模式默认不启用它。
-- **面板「关闭网关」类按钮**：原生面板底部的「关闭网关」设计目标是独立网关进程，单进程融合下请勿用它试图关停整个站点；停站点用 `docker compose stop` 或 Ctrl+C。
-- **账号可用性取决于上游凭证**：如果导入的账号令牌过期或被上游风控，`/health` 中 `accounts_ready` 为 0，模型广场仍能展示目录，但实际推理会报错。请在内嵌「网关控制台 → 账号」里检查账号健康状态。
-- **网关 `api_keys` 非空后全局 `launcher_key` 失效于推理**：上游网关规则如此——一旦 `api_keys` 列表非空，全局 `launcher_key` 不再作为推理 Key 使用。统一用门户签发的 `sk-wb-` Key。
-- **升级方式**：`git pull` 后重新 `docker compose up -d --build`，数据保留在 `./runtime`。不用 Watchtower 替换进程内文件树。
+- **基座引擎默认 `python`**：模块作为 Python 模块挂在基座 Python `Handler` 上，仅支持基座 `python` 主引擎挂载。若把 `WB_GATEWAY_ENGINE` 切到 `go`（Go 原生对外服务），基座网关照常运行，但进程内 Python 模块不会挂载（模块接口返回 404/原生网关响应）。默认 `.env` 已设为 `python`。
+- **用量数据更新有分钟级延迟**：模块用 `usage.source="http"` 从基座 `/usage/recent` 按 `usage.poll_seconds`（默认 60 秒）拉取入账。因此用户调完模型后，**基座原生「用量」页立刻可见**，而模块「总览 / 用量洞察」的积分扣减最多延迟约一分钟刷新（单次模型调用鉴权和执行都在基座，不受此影响）。接口窗口受网关 `recent_max_rows` 限制，调用量极大时需缩小同步周期或改造拉取策略。
+- **两套账号体系**：基座原生面板口令（管理网关）与模块管理员账号（管理用户/套餐/运营）是两套独立登录，密码各管各的；只需注意基座改面板口令后同步 `WB_PANEL_PASSWORD` 给模块连接用。
+- **基座 `api_keys` 非空后全局 launcher_key 失效于推理**：上游网关规则——模块下发用户 Key 后，基座 `api_keys` 非空，基座启动时的 `launcher_key` 不再作为推理 Key 使用，请统一用模块签发的 `sk-wb-` Key。
+- **原生面板的「关闭网关」按钮**：与上游一致作用于基座进程，容器内配置了 `restart: unless-stopped`，点击关闭后 Docker 会自动重启基座容器。
+- **模块数据独立目录**：模块数据库在 `portal-data/`，备份功能备份的是模块库，不包含基座 `accounts/` 账号凭证；基座数据请按上游方式备份 `accounts/` 和 `usage/`。
 
 ---
 
-## 🔗 上游基线与许可
+## 🔗 上游同步与许可证
 
-- 网关上游：`https://github.com/niyouqianma/workbuddy2api-hub`（commit `680b7031442a3c7b1e5cca764486390d1fd4bf1a`，v2.9.7，MIT；上游 README 说明其为 `ardeyouxipianyi/workbuddy2api-hub` 原作者继续维护版本）。
-- 门户上游：`https://github.com/superarmor998/Workbuddy2API-Hub-Portal`（v0.1.0 源码融合，MIT）。
-- 本仓库以 [MIT](LICENSE) 开源；上游 LICENSE 原文见 [docs/upstream/LICENSE-gateway](docs/upstream/LICENSE-gateway)，
-  第三方许可证说明见 [NOTICE](NOTICE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-- 同步上游时请先阅读 [UPSTREAM_BASE.md](UPSTREAM_BASE.md) 和 [docs/UPSTREAM_SYNC.md](docs/UPSTREAM_SYNC.md)，
-  保持单进程、单端口、单套部署文件的架构红线。
-
----
+- **基座上游**：`https://github.com/niyouqianma/workbuddy2api-hub`（commit `680b7031442a3c7b1e5cca764486390d1fd4bf1a`，v2.9.7，MIT；上游 README 说明其为 `ardeyouxipianyi/workbuddy2api-hub` 原作者继续维护版本）。上游原 README 与 LICENSE 保存在 `docs/upstream/`。
+- **模块来源**：`https://github.com/superarmor998/Workbuddy2API-Hub-Portal`（v0.1.0 源码抽取为 `modules/wbportal` 模块，MIT）。
+- 同步上游网关只需更新基座目录并保留 4 处小改动与 `modules/` 挂载，步骤见 [docs/UPSTREAM_SYNC.md](docs/UPSTREAM_SYNC.md)。
+- 本仓库以 [MIT](LICENSE) 开源；第三方组件许可证见 [NOTICE](NOTICE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## ⚠️ 免责声明
 

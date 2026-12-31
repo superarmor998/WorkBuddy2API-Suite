@@ -1,46 +1,42 @@
-# AGENTS.md · WorkBuddy2API-Suite 维护指南
+# AGENTS.md · 仓库维护指南（基座 + 模块）
 
-本仓库是 **WorkBuddy2API-Hub 网关 + Workbuddy2API-Hub-Portal 门户** 的**单进程融合**项目。
+本仓库是 **WorkBuddy2API-Hub 网关为基座，门户功能作为模块挂载** 的项目。
 
-## 核心架构红线：不拆成两个服务
+## 架构红线
 
-- **只有一个入口**：根目录 `run.py`（也支持 `python -m suite`）。不要在仓库根目录新增第二个入口脚本或启动第二套服务的 compose。
-- **只有一个进程**：网关通过 `backend/wb_embedded.py` 的 `EmbeddedGatewayRuntime` 在当前 Python 进程内初始化运行时（不绑 HTTP socket、不启子进程）。
-  **不要**重新引入 supervisor / 双进程守护 / 独立 8788 端口监听。
-- **只有一个 HTTP 端口**：`suite/app.py` 的 `UnifiedHTTPServer` 是唯一 `ThreadingHTTPServer` 实例，
-  `UnifiedHandler._dispatch` 按路由与请求头把请求交给门户 `Handler` 或网关 `wb_proxy.Handler`。
-- **只有一套部署文件**：根目录只有 `Dockerfile` 和 `docker-compose.yml`（只有一个服务、一个映射端口 8090）。
-  不要恢复 `docker-compose.split.yml`、`Dockerfile.portal`、`Dockerfile.gateway` 等分离部署文件。
-- **UI 只有一套外壳、不用 iframe**：「运营后台 → 网关控制台」的 4 个管理页由前端原生 DOM 渲染，
-  通过后端桥接 `portal/wbportal/gw_bridge.py`（`/api/admin/gateway/*`）调用内嵌网关，网关面板令牌绝不传给浏览器。
-  页面样式一律用 `app.css` 类名（门户 CSP 禁内联 `style=""`）。
+1. **基座就是上游网关本身**：
+   - 容器入口是上游原版 `docker-entrypoint.sh`（`wb_upgrade.py --lan`），不要改成门户 `run.py` 或自定义编排器。
+   - 原生首页 `/` 是上游 `frontend/dashboard.html`（`WorkBuddy gateway console`），不要重定向到门户首页。
+   - 数据面 `/v1/*`、网关管理路由 `/settings`、`/accounts`、`/panel/*`、`/usage/*`、`/health` 永远走基座 `Handler`（`super()`），模块不得拦截 `/v1`。
+   - 基座对外只用一个端口（默认 8788）。
+2. **模块只做增量**：
+   - 模块代码放在 `modules/`（`bridge.py` + `wbportal/`），不独立部署、不自己监听端口。
+   - 模块只挂 `/portal`、`/portal-assets/*` 和 `/api/*`（**必须排除** `/api/external*`，这是基座自己的外部接口）。
+   - 不允许用 iframe 当主要集成方式；模块 UI 通过链接 `/portal` 从基座首页进入，模块内路由都是 `#/...` 哈希。
+3. **挂载器 `modules/bridge.py` 的三个铁律**：
+   - 模块 API 分发浅实例 `ph` 前必须 `ph.__dict__.pop("_headers_buffer", None)`（防止串响应头）。
+   - 非 GET 的模块 API 响应后设 `handler.close_connection = True`（防未读 body 残留污染后续请求）。
+   - 初始化顺序：**先创建 `wbportal.api.Api`（安装 BackupManager 的 Store 门禁），再 `portal.bootstrap()` / `portal.start_background()`**。
+   - 首页注入按钮时必须强制 `Accept-Encoding: identity`（上游 `/` 默认给 gzip，改字节不剥离压缩头会弄坏压缩流）。
 
-## 目录边界
-
-- `backend/`、`frontend/`、`tools/`、`gateway/`、`tests/`：上游网关源码（基线 v2.9.7，commit `680b703`）。
-  `gateway/`（Go 源码）仅作上游参考保留，一体化 Python 镜像与运行时不编译也不使用它。
-- `portal/wbportal/`：门户包（import 名 `wbportal`），前端在 `portal/wbportal/web/`。
-- `suite/`：单进程统一配置、装配、HTTP 分发应用与测试。
-- `docs/upstream/`：上游 README/AGENTS/LICENSE/原 compose 归档，不作当前文档维护。
-
-## 路由与鉴权修改注意事项
-
-1. 改 `suite/app.py` 的路由规则时，必须同时保证：
-   - 外部 `/v1/*`（无 `X-Panel-Token`、无有效 `WB_SUITE_HOP_TOKEN`）只走门户自计量代理；
-   - 门户回源（带有效 `X-Suite-Internal-Hop`）直达网关，绝不再落回代理（防死循环）；
-   - 原生面板带 `X-Panel-Token` 的 `/v1/*` 直达网关（网关自校验令牌）。
-2. 分发到网关 `Handler` 时必须像 `app.py` 那样按上游 `handle_one_request` 重置
-   `key_entry`、`_hybrid_verified`、`_json_etag`、`_json_extra_headers`、`_body_consumed`，并回写 `close_connection`。
-3. 网关 `POST /settings/save` 写 Key 始终带 `deleted_api_key_ids` 数组（upsert），防止误删未提交 Key。
-4. 机密文件（`runtime/`、`.env`、`suite.json`、`portal.config.json`、`bootstrap-admin.txt`、`totp.key`）严禁提交。
-
-## 必跑验证
+## 常用验证命令
 
 ```bash
-python -m unittest suite.tests.test_config suite.tests.test_bootstrap -v
-python -X utf8 suite/tests/smoke_fusion.py   # 独立子进程跑 run.py，验证单端口、无递归、伪造头拦截、退出码 0、端口释放
+# 模块配置单测
+python -m unittest modules.tests.test_bridge -v
+
+# 基座+模块端到端冒烟（启动上游原生 wb_upgrade.py）
+python -X utf8 modules/tests/smoke_module_mount.py
+
+# 上游基座回归
 python tests/run_all.py settings --jobs 4
 python tests/run_all.py accounts --jobs 4
+
+# Docker（上游基座 Dockerfile）
 docker compose build
 docker compose up -d
 ```
+
+## 敏感数据忽略
+
+`.env`、`accounts/`、`usage/`、`portal-data/` 均已 `.gitignore`。不要提交真实账号凭证、`settings.json`、模块 `portal.db` 或口令文件。

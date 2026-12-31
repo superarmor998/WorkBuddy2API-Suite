@@ -1,34 +1,48 @@
-# WorkBuddy2API-Suite · 单进程一体化部署
-# 唯一服务、唯一容器、唯一对外端口（默认 8090）。
-# 启动：cp .env.example .env （可选） → docker compose up -d --build
+# 以 WorkBuddy2API-Hub 网关基座为主的 Docker Compose
+# 只有一个基座服务 wb-proxy（上游原版镜像结构、上游原版 docker-entrypoint.sh、默认端口 8788）。
+# 门户功能模块以 modules/ 挂载在基座进程与同一 8788 端口上：
+#   基座原生面板  http://127.0.0.1:8788/
+#   用户模块页面  http://127.0.0.1:8788/portal
+#   模型 API      http://127.0.0.1:8788/v1
 services:
-  app:
-    build: .
-    image: ${SUITE_IMAGE:-workbuddy2api-suite:local}
-    container_name: wb-suite
+  wb-proxy:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-module-suite}
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    image: ${WB_IMAGE:-workbuddy2api-hub-modules:local}
+    container_name: wb-proxy-suite
     restart: unless-stopped
-    stop_grace_period: 30s
+    stop_grace_period: 45s
     user: "${PUID:-0}:${PGID:-0}"
     ports:
-      # 唯一对外端口：Web 门户 + 运营后台内嵌网关控制台 + /v1 API + 网关管理路由
-      - "${SUITE_PUBLISH_PORT:-8090}:8090"
+      - "${PUBLISH_PORT:-8788}:8788"
     environment:
-      TZ: ${TZ:-Asia/Shanghai}
-      SUITE_PORT: "8090"
-      SUITE_PUBLIC_URL: ${SUITE_PUBLIC_URL:-}
-      SUITE_ALLOWED_HOSTS: ${SUITE_ALLOWED_HOSTS:-}
-      SUITE_OPEN_HOST: ${SUITE_OPEN_HOST:-true}
-      SUITE_ADMIN_EMAIL: ${SUITE_ADMIN_EMAIL:-admin@portal.local}
-      SUITE_ADMIN_PASSWORD: ${SUITE_ADMIN_PASSWORD:-}
-      SUITE_PANEL_PASSWORD: ${SUITE_PANEL_PASSWORD:-}
-      SUITE_SMTP_BACKEND: ${SUITE_SMTP_BACKEND:-file}
-      WB_PORTAL_SMTP_PASSWORD: ${WB_PORTAL_SMTP_PASSWORD:-}
-      WB_PORTAL_TOTP_KEY: ${WB_PORTAL_TOTP_KEY:-}
+      - HOST=0.0.0.0
+      - PORT=8788
+      - TZ=${TZ:-Asia/Shanghai}
+      - WB_GATEWAY_ENGINE=${WB_GATEWAY_ENGINE:-python}
+      # 模块连接基座管理面的面板口令：必须与基座面板口令一致（默认上游口令 admin）
+      - WB_PANEL_PASSWORD=${WB_PANEL_PASSWORD:-}
+      # 用户模块自身配置
+      - WB_MODULE_DATA_DIR=/app/modules-data
+      - WB_MODULE_SITE_NAME=${WB_MODULE_SITE_NAME:-WorkBuddy2API-Hub}
+      - WB_MODULE_PUBLIC_URL=${WB_MODULE_PUBLIC_URL:-}
+      - WB_MODULE_ADMIN_EMAIL=${WB_MODULE_ADMIN_EMAIL:-admin@portal.local}
+      - WB_MODULE_ADMIN_PASSWORD=${WB_MODULE_ADMIN_PASSWORD:-}
+      - WB_MODULE_SMTP_BACKEND=${WB_MODULE_SMTP_BACKEND:-file}
+      - WB_PORTAL_SMTP_PASSWORD=${WB_PORTAL_SMTP_PASSWORD:-}
+      - WB_PORTAL_TOTP_KEY=${WB_PORTAL_TOTP_KEY:-}
     volumes:
-      - ./runtime:/data
+      # 上游基座原生的账号目录与用量目录（与上游原版布局一致）
+      - ./accounts:/app/accounts
+      - ./usage:/app/usage
+      # 用户模块自己的数据库、outbox、配置（独立于基座账号与用量）
+      - ./portal-data:/app/modules-data
     healthcheck:
-      test: ["CMD", "python", "-m", "suite.healthcheck"]
-      interval: 15s
+      test: ["CMD", "python", "-c", "import http.client,os; c=http.client.HTTPConnection('127.0.0.1',int(os.getenv('PORT','8788')),timeout=3); c.request('GET','/health'); raise SystemExit(c.getresponse().status != 200)"]
+      interval: 30s
       timeout: 5s
-      retries: 5
-      start_period: 45s
+      retries: 3
+      start_period: 15s

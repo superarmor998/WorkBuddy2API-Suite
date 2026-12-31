@@ -115,3 +115,6 @@ portal/outbox/
 **/bootstrap-admin.txt
 **/totp.key
 .secrets/
+
+portal-data/
+

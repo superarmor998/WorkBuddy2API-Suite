@@ -1,0 +1,7 @@
+{
+  "_comment": "模块配置样例说明：正常部署时不需要手工维护 JSON，模块会在首次启动自动生成 <模块数据目录>/portal.config.json（0600），并通过环境变量覆盖。模块 gateway.base_url 自动指向同进程基座回环地址，usage.source 固定为 http（从基座 /usage/recent 拉用量）。常用环境变量见根目录 .env.example 与 docs/CONFIGURATION.md。",
+  "site_name": "WorkBuddy2API-Hub",
+  "smtp_backend": "file",
+  "usage_source": "http",
+  "admin_email": "admin@portal.local"
+}

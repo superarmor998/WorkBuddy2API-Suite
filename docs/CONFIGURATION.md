@@ -1,61 +1,42 @@
-# 配置与环境变量参考（CONFIGURATION）
+# 配置参考（CONFIGURATION）
 
-一体化单进程模式只有**一个配置入口**：根目录 `suite.json`（可选）+ 环境变量。
-门户自己的 `portal.config.json` 由 `suite/bootstrap.py` 每次启动自动生成到 `<data_dir>/portal/portal.config.json`（0600），
-手工修改它会在下次重启被覆盖——请改 `suite.json` 或环境变量。
+本方案以 **WorkBuddy2API-Hub 网关**为基座：基座配置与启动完全按上游方式（`accounts/settings.json`、原生面板「设置」、网关启动参数与环境变量）。你的功能模块作为附加模块，只通过 `WB_MODULE_*` 环境变量或模块目录内的 `portal.config.json` 补充配置。
 
-## 1. 最常用环境变量（`.env`）
+## 1. Docker Compose 环境变量
 
-| 变量 | 默认值 | 说明 |
-|---|---|---|
-| `SUITE_PUBLISH_PORT` | `8090` | **Docker Compose 映射到宿主机的唯一对外端口**（如改为 `18091`） |
-| `SUITE_PORT` | `8090` | **程序监听端口**（默认本地和容器内都是 8090；本地直跑改端口用这个） |
-| `SUITE_PUBLIC_URL` | 空 | 对外完整访问地址，例如 `http://192.168.1.10:8090` 或 `https://api.example.com`。设置后 Host/Origin/CSRF 严格按它校验 |
-| `SUITE_ALLOWED_HOSTS` | 空 | 逗号分隔的 Host 白名单；留空且已填 `public_url` 时按 `public_url` 主机名 + `127.0.0.1`/`localhost` 自动推导 |
-| `SUITE_OPEN_HOST` | `true` | 未填 `public_url` 和 `allowed_hosts` 时是否允许任意 Host 访问（内网开箱方便；公网建议填 `public_url`） |
-| `SUITE_SITE_NAME` | `WorkBuddy2API-Suite` | 门户左上角与页面标题显示的站点名 |
-| `SUITE_ADMIN_EMAIL` | `admin@portal.local` | 首次启动创建的管理员邮箱 |
-| `SUITE_ADMIN_PASSWORD` / `WB_ADMIN_PASSWORD` | 空 | 管理员初始密码。留空则自动生成并写入 `runtime/portal/bootstrap-admin.txt`（强制首登改密）。不能与邮箱账号部分（如 `admin`）相同 |
-| `SUITE_PANEL_PASSWORD` / `WB_PANEL_PASSWORD` | 空 | 网关原生面板口令。用于门户「运营后台 → 网关控制台」登录。留空自动生成并持久化到 `runtime/secrets/panel_password`，重启不变，门户自动使用 |
-| `SUITE_SMTP_BACKEND` | `file` | `file`（默认，邮件写入 `runtime/outbox/*.txt`）/ `smtp` / `console` |
-| `WB_PORTAL_SMTP_PASSWORD` | 空 | SMTP 授权码（`backend=smtp` 时） |
-| `WB_PORTAL_TOTP_KEY` | 空 | TOTP 加密密钥，留空自动生成并持久化到 `runtime/secrets/totp.key` |
-| `SUITE_DATA_DIR` | 容器 `/data`、本地 `./runtime` | 全部持久化数据的根目录 |
-| `SUITE_CONFIG` | 自动探测 | 指定 `suite.json` 路径（也可挂载到 `/app/suite.json`） |
+模板见根目录 `.env.example`（复制为 `.env` 后 `docker compose up -d` 生效）。
 
-## 2. `suite.json` 字段
+| 变量 | 默认值 | 归属 | 说明 |
+|---|---|---|---|
+| `PUBLISH_PORT` | `8788` | 基座 | 宿主机映射端口，容器内部固定是基座 8788 |
+| `WB_GATEWAY_ENGINE` | `python` | 基座 | 基座网关引擎。`python` 时模块挂载生效；`go` 原生引擎由 Go 二进制对外服务、进程内 Python 模块不挂载 |
+| `WB_PANEL_PASSWORD` | 空（模块按 `admin` 兜底） | 模块→基座连接 | 网关面板口令。**必须与基座面板口令一致**（基座默认 `admin`；在基座原生面板改过口令后把新口令填到这里重启） |
+| `WB_MODULE_DATA_DIR` | 容器 `/app/modules-data` | 模块 | 模块 SQLite、outbox、备份目录。Compose 挂载宿主机 `./portal-data` 到此处 |
+| `WB_MODULE_SITE_NAME` | `WorkBuddy2API-Hub` | 模块 | `/portal` 页面标题与站点名 |
+| `WB_MODULE_PUBLIC_URL` | 空 | 模块 | 留空时模块按每次请求 Host 自动推导对外地址（IP 直连与域名访问都兼容，推荐）；填固定域名时模块 Host/Origin 校验按它执行 |
+| `WB_MODULE_ADMIN_EMAIL` | `admin@portal.local` | 模块 | 模块首次启动创建的管理员邮箱（与基座原生面板账号互不影响） |
+| `WB_MODULE_ADMIN_PASSWORD` | 空（自动生成） | 模块 | 模块管理员初始密码，留空自动生成并写入 `<模块数据目录>/bootstrap-admin.txt`（强制首登改密）。不能与邮箱账号部分（如 `admin`）相同 |
+| `WB_MODULE_SMTP_BACKEND` | `file` | 模块 | `file`（邮件写入 `portal-data/outbox/*.txt`）/ `smtp` / `console` |
+| `WB_MODULE_SMTP_HOST` / `_PORT` / `_TLS` / `_USER` / `_FROM` | 空 / `465` / `ssl` / 空 / `noreply@portal.local` | 模块 | 选 `smtp` 时配置邮件服务器参数 |
+| `WB_PORTAL_SMTP_PASSWORD` | 空 | 模块 | SMTP 授权码 |
+| `WB_PORTAL_TOTP_KEY` | 自动 | 模块 | TOTP 密钥；留空时模块自动持久化密钥文件 |
+| `GOPROXY` | `https://proxy.golang.org,direct` | 构建 | 国内构建可设 `https://goproxy.cn,direct`（Dockerfile 的 Go 编译阶段支持 `ARG GOPROXY`） |
 
-模板见 [config/suite.example.json](../config/suite.example.json)。
+## 2. 基座网关自身的配置与账号
 
-| 字段 | 默认值 | 说明 |
-|---|---|---|
-| `host` / `port` | `"0.0.0.0"` / `8090` | **唯一的监听地址与端口**（没有第二个网关端口） |
-| `data_dir` | `""`（自动） | 数据目录，相对路径相对 `suite.json` 所在目录解析 |
-| `site_name` / `site_tagline` | `"WorkBuddy2API-Suite"` / 标语 | 站点名与副标题 |
-| `public_url` / `allowed_hosts` / `local_dev_open_host` | `""` / `[]` / `true` | Host 与 Origin 门禁 |
-| `gateway_dir` / `portal_dir` | `""`（自动） | 源码目录，本地默认 `<repo>/backend` 与 `<repo>/portal`，容器 `/app/backend` 与 `/app/portal` |
-| `admin.email` / `admin.password` | `"admin@portal.local"` / `""` | 管理员初始配置（密码推荐环境变量传入） |
-| `gateway.panel_password` / `gateway.timeout_seconds` / `gateway.realm` | `""` / `30` / `""` | 网关面板口令（推荐环境变量）、超时、默认出口 realm（`""`/`intl`/`cn`/`codearts`/`raccoon`） |
-| `smtp.*` | `backend=file` | SMTP 主机/端口/加密方式/账号/发件地址/发件名 |
-| `registration.*` | 开放注册、默认 500000 月度内部额度 | 同门户原配置 |
-| `models.new_models_visible` / `enforce_visibility` | `true` / `true` | 新同步模型默认直接上架模型广场；改 `false` 则每次要管理员在「模型管理」手动上架 |
-| `quota.*` | `enforce=true`、`default_concurrency=2` | 配额同步与 Key 默认并发 |
-| `security.*` | `admin_totp_required=false`、`cookie_secure="auto"` | 管理后台强制 TOTP 与 Cookie 策略 |
+以下全部在**基座原生面板**（默认 `http://127.0.0.1:8788/`）里管理，与纯上游完全一致：
 
-## 3. 用量与计费口径（单进程固定自计量）
+- 登录原生面板、导入/登录模型账号（OAuth / 凭证导入）、管理号池与账号权重；
+- 调整出口 realm（国际版 / 国内版）、模型白名单、代理槽、TLS 指纹、签到任务；
+- 查看网关原生用量与运行日志。
 
-在单进程一体化模式下，外部客户端访问 `/v1/*` 一律由门户 `proxy.py` 自计量代理处理：
-- 校验用户 `sk-wb-` Key 摘要、套餐并发、RPM/TPM/TPD；
-- 转发给同端口内嵌网关并解析响应 `usage`，写入门户 SQLite；
-- 用户在「总览 / 用量洞察」看到的数字就是门户记账口径。
+模块后台的「模型管理 / 网关配置 / 渠道」等管理页通过基座管理面接口读取与下发（所以上面说的 `WB_PANEL_PASSWORD` 一致很重要）。如果改了基座面板口令却没改 `WB_PANEL_PASSWORD`，模块页面本身仍可访问，但模块同步 Key/模型到基座会因基座返回 401 而失败。
 
-网关原生面板自身的统计（在「网关控制台」或 `/dashboard` 里看到的「网关调用量」）来自网关自己的账本，两套账本互不改写。
+## 3. 本地源码直跑时的模块环境变量
 
-## 4. 邮件与验证码读取
+本地直接跑上游启动脚本（`start-wb-proxy.bat` / `start-wb-proxy.sh` / `python backend/wb_upgrade.py`）会自动加载 `modules/` 挂钩。默认模块数据目录为仓库下 `portal-data/`，可用环境变量覆盖：
 
-- 内网/本地默认（`file` 后端）：验证码写入 `runtime/outbox/<时间戳>.txt`。
-  ```bash
-  ls -t runtime/outbox/ | head -1 | xargs -I{} cat runtime/outbox/{}
-  ```
-- 公网 SMTP：在 `suite.json` 的 `smtp` 填 `host`、`port`、`username`、`tls`（`ssl` 或 `starttls`）、`from_address`，
-  并用环境变量提供 `WB_PORTAL_SMTP_PASSWORD`；设置 `SUITE_SMTP_BACKEND=smtp`。
+| 变量 | 说明 |
+|---|---|
+| `WB_MODULE_DATA_DIR` | 覆盖模块数据目录（默认 `<repo>/portal-data`） |
+| `WB_SUITE_SKIP_MODULES=1` | 临时禁用模块挂载，纯运行原生网关（调试用） |
