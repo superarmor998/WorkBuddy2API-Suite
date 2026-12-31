@@ -26,6 +26,9 @@ jobs:
         with:
           node-version: "20"
 
+      - name: 本地信息与密钥防泄漏护栏
+        run: python -X utf8 packaging/check_no_local_info.py
+
       - name: Module bridge unit test
         run: python -m unittest modules.tests.test_bridge modules.tests.test_scheduler -v
 

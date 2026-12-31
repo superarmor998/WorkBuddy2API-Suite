@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""基座 + 模块挂载端到端冒烟测试（启动的是上游原生 wb_upgrade.py，不启动任何自定义服务）。
+"""基座 + 模块端到端冒烟测试（直接启动上游原生 wb_upgrade.py）。
 
-验证：
-1. 基座 `/` 原生面板 HTML 原样可用，并带注入的 `/portal` 模块入口按钮；`/health` 与 `/v1` 归基座；
-2. 同端口 `/portal` 加载模块 UI（静态资源在 `/portal-assets/`），`/api/*` 返回模块 JSON；
-3. 模块管理员 OTP 登录、step-up 创建的 `sk-wb-` Key 直接写进基座 `api_keys`，可直连基座原生 `/v1/models`；
-4. 基座自身 `/api/external/*` 不被模块抢占；
-5. 停机后基座进程组退出、测试端口释放。
+覆盖基座原生首页集成页签（无用户登录混入）、独立 /user 用户页、面板令牌鉴权、
+管理员新建用户下发 Key、用户邮箱注册与 Cookie 会话安全（CSRF/Origin）、定时任务状态与手动触发等。
+所有测试口令均为每次运行随机生成，不硬编码任何环境口令。
 """
 
 from __future__ import annotations
@@ -17,6 +14,7 @@ import os
 import re
 import signal
 import socket
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -26,9 +24,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
-PANEL_PW = "TestOnly#PanelLocal1"
+PANEL_PW = "Pn#" + secrets.token_hex(8)
 ADMIN_EMAIL = "admin@portal.local"
-ADMIN_PW = "TestOnly#Pass2026"
+ADMIN_PW = "Adm#" + secrets.token_hex(10)
 
 
 def free_port() -> int:
@@ -183,7 +181,7 @@ def main():
 
             new_email = "nativeuser%d@test.local" % int(time.time())
             st, created_u, _, _ = http_req(port, "POST", "/api/admin/users/create", {
-                "email": new_email, "password": "TestOnly#Pass2026", "plan": "plus",
+                "email": new_email, "password": ADMIN_PW, "plan": "plus",
             }, headers=ptok)
             cdata = (created_u or {}).get("data") or {}
             uid = cdata.get("user_id")
@@ -242,7 +240,7 @@ def main():
             check(bumped, "手动触发的定时任务由独立 worker 实际执行完成（run_count 递增）")
 
             u_email = "enduser%d@test.local" % int(time.time())
-            u_pw = "TestOnly#EndUser2026"
+            u_pw = "Usr#" + secrets.token_hex(10)
             bef_reg = snapshot_files(mod_data / "outbox")
             st, rstart, _, _ = http_req(port, "POST", "/api/auth/register/start",
                                         {"email": u_email, "password": u_pw})
