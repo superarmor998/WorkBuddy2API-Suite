@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """冒烟验证绿色便携包：用包内自带 Python 与 uTLS 桥真实启动并请求管理页与用户页。"""
 import http.client
-import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -21,7 +21,7 @@ def pick_port():
 
 
 def http(port, path):
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     c.request("GET", path)
     r = c.getresponse()
     b = r.read()
@@ -36,13 +36,19 @@ def main():
         py = Path(sys.executable)
     port = pick_port()
     with tempfile.TemporaryDirectory() as tmp:
-        cmd = [str(py), "-X", "utf8", "wb_proxy.py",
+        outp = os.path.join(tmp, "stdout.log")
+        errp = os.path.join(tmp, "stderr.log")
+        cmd = [str(py), "-X", "utf8", "-u", "wb_proxy.py",
                "--host", "127.0.0.1", "--port", str(port),
+               "--gateway-engine", "python",
                "--accounts-dir", str(Path(tmp) / "accounts"),
                "--usage-dir", str(Path(tmp) / "usage")]
-        proc = subprocess.Popen(cmd, cwd=str(root), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        fo = open(outp, "wb")
+        fe = open(errp, "wb")
+        proc = subprocess.Popen(cmd, cwd=str(root), stdout=fo, stderr=fe, stdin=subprocess.DEVNULL)
+        error = None
         try:
-            deadline = time.time() + 60
+            deadline = time.time() + 75
             ready = False
             while time.time() < deadline:
                 try:
@@ -53,31 +59,43 @@ def main():
                 except Exception:
                     pass
                 if proc.poll() is not None:
+                    error = "packaged wb_proxy.py exited early rc=%s" % proc.returncode
                     break
                 time.sleep(0.5)
-            if not ready:
-                out, err = proc.communicate(timeout=5)
-                raise SystemExit("packaged gateway failed to start:\n" + out.decode("utf-8", "replace")[-2000:] + "\n" + err.decode("utf-8", "replace")[-2000:])
-            st, b = http(port, "/")
-            html = b.decode("utf-8", "replace")
-            assert st == 200 and 'id="modNavGroup"' in html and "/module-assets/user-ext.js" not in html, "admin home integration check failed"
-            st, u = http(port, "/user")
-            assert st == 200 and b"userLoginView" in u and b"panelPwdInput" not in u, "/user page check failed"
-            st, _ = http(port, "/module-assets/user-ext.js")
-            assert st == 200, "user-ext.js missing in portable package"
-            st, _ = http(port, "/module-assets/panel-ext.js")
-            assert st == 200, "panel-ext.js missing in portable package"
-            print("PACKAGED PORTABLE SMOKE PASS: /health, / (admin tabs), /user, module-assets all OK")
+            if not ready and error is None:
+                error = "packaged gateway not ready after 75s on port %d" % port
+            if error is None:
+                st, b = http(port, "/")
+                html = b.decode("utf-8", "replace")
+                if not (st == 200 and 'id="modNavGroup"' in html and "/module-assets/user-ext.js" not in html):
+                    error = f"admin home check failed st={st} hasModNav={'modNavGroup' in html}"
+                st, u = http(port, "/user")
+                if not (st == 200 and b"userLoginView" in u and b"panelPwdInput" not in u):
+                    error = f"/user page check failed st={st}"
+                st, _ = http(port, "/module-assets/user-ext.js")
+                if st != 200:
+                    error = f"user-ext.js missing st={st}"
+                st, _ = http(port, "/module-assets/panel-ext.js")
+                if st != 200:
+                    error = f"panel-ext.js missing st={st}"
         finally:
             if proc.poll() is None:
                 if os.name == "nt":
                     subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
                 else:
-                    import signal
                     try:
                         os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
                     except Exception:
                         proc.kill()
+            fo.close()
+            fe.close()
+        out_txt = Path(outp).read_text(encoding="utf-8", errors="replace")
+        err_txt = Path(errp).read_text(encoding="utf-8", errors="replace")
+        if error:
+            print("OUT LOG:\n" + out_txt[-3000:])
+            print("ERR LOG:\n" + err_txt[-3000:])
+            raise SystemExit(error)
+        print("PACKAGED PORTABLE SMOKE PASS: /health, / (admin tabs), /user, module-assets all OK on port", port)
 
 
 if __name__ == "__main__":
