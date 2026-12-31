@@ -1,42 +1,31 @@
 # 配置参考（CONFIGURATION）
 
-本方案以 **WorkBuddy2API-Hub 网关**为基座：基座配置与启动完全按上游方式（`accounts/settings.json`、原生面板「设置」、网关启动参数与环境变量）。你的功能模块作为附加模块，只通过 `WB_MODULE_*` 环境变量或模块目录内的 `portal.config.json` 补充配置。
+集成后只有**一套主程序**：上游网关基座（默认端口 8788），你的模块随基座自动加载。基座网关本身的所有配置（账号、出口、模型勾选、代理、TLS、签到任务）全部在基座原生面板里配置，与纯上游完全一致。
 
-## 1. Docker Compose 环境变量
+## 1. Docker Compose 环境变量（`.env`）
 
-模板见根目录 `.env.example`（复制为 `.env` 后 `docker compose up -d` 生效）。
+模板见根目录 `.env.example`。
 
-| 变量 | 默认值 | 归属 | 说明 |
-|---|---|---|---|
-| `PUBLISH_PORT` | `8788` | 基座 | 宿主机映射端口，容器内部固定是基座 8788 |
-| `WB_GATEWAY_ENGINE` | `python` | 基座 | 基座网关引擎。`python` 时模块挂载生效；`go` 原生引擎由 Go 二进制对外服务、进程内 Python 模块不挂载 |
-| `WB_PANEL_PASSWORD` | 空（模块按 `admin` 兜底） | 模块→基座连接 | 网关面板口令。**必须与基座面板口令一致**（基座默认 `admin`；在基座原生面板改过口令后把新口令填到这里重启） |
-| `WB_MODULE_DATA_DIR` | 容器 `/app/modules-data` | 模块 | 模块 SQLite、outbox、备份目录。Compose 挂载宿主机 `./portal-data` 到此处 |
-| `WB_MODULE_SITE_NAME` | `WorkBuddy2API-Hub` | 模块 | `/portal` 页面标题与站点名 |
-| `WB_MODULE_PUBLIC_URL` | 空 | 模块 | 留空时模块按每次请求 Host 自动推导对外地址（IP 直连与域名访问都兼容，推荐）；填固定域名时模块 Host/Origin 校验按它执行 |
-| `WB_MODULE_ADMIN_EMAIL` | `admin@portal.local` | 模块 | 模块首次启动创建的管理员邮箱（与基座原生面板账号互不影响） |
-| `WB_MODULE_ADMIN_PASSWORD` | 空（自动生成） | 模块 | 模块管理员初始密码，留空自动生成并写入 `<模块数据目录>/bootstrap-admin.txt`（强制首登改密）。不能与邮箱账号部分（如 `admin`）相同 |
-| `WB_MODULE_SMTP_BACKEND` | `file` | 模块 | `file`（邮件写入 `portal-data/outbox/*.txt`）/ `smtp` / `console` |
-| `WB_MODULE_SMTP_HOST` / `_PORT` / `_TLS` / `_USER` / `_FROM` | 空 / `465` / `ssl` / 空 / `noreply@portal.local` | 模块 | 选 `smtp` 时配置邮件服务器参数 |
-| `WB_PORTAL_SMTP_PASSWORD` | 空 | 模块 | SMTP 授权码 |
-| `WB_PORTAL_TOTP_KEY` | 自动 | 模块 | TOTP 密钥；留空时模块自动持久化密钥文件 |
-| `GOPROXY` | `https://proxy.golang.org,direct` | 构建 | 国内构建可设 `https://goproxy.cn,direct`（Dockerfile 的 Go 编译阶段支持 `ARG GOPROXY`） |
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `PUBLISH_PORT` | `8788` | 宿主机映射端口（容器内基座固定 8788） |
+| `WB_GATEWAY_ENGINE` | `python` | 基座网关引擎。`python` 时模块挂载生效（默认）；`go` 原生对外引擎下 Python 进程内模块不挂载 |
+| `WB_PANEL_PASSWORD` | 空（模块按 `admin` 连接） | **基座面板口令**。模块内部通过这个口令登录基座 `/panel/login` 来同步 Key/模型/用量。基座默认口令是 `admin`；若在基座面板改了密码，把新密码填到这里并 `docker compose up -d` |
+| `WB_MODULE_DATA_DIR` | 容器 `/app/modules-data` | 模块数据库、备份与 outbox 目录（Compose 映射宿主机 `./portal-data`） |
+| `WB_MODULE_SITE_NAME` | `WorkBuddy2API-Hub` | 模块在内部记录和公开展示使用的站点名 |
+| `WB_MODULE_ADMIN_EMAIL` | `admin@portal.local` | 模块数据里的内部管理员账号（用于承载后台审计记录与归属；模块面板集成页本身用基座面板令牌登录，不需要单独登录它） |
+| `WB_MODULE_ADMIN_PASSWORD` | 空（自动生成） | 上述模块内部管理员账号的初始密码（留空自动生成写入 `portal-data/bootstrap-admin.txt`；如果你单独用模块接口测试需要它时可查） |
+| `WB_MODULE_SMTP_BACKEND` | `file` | 模块邮件后端：`file`（邮件写 `portal-data/outbox/*.txt`）/ `smtp` / `console` |
+| `WB_PORTAL_SMTP_PASSWORD` | 空 | 模块 SMTP 授权码（配了真实 SMTP 后端时用于给用户发邮件验证码） |
+| `WB_PORTAL_TOTP_KEY` | 自动 | 模块 TOTP 密钥（自动持久化） |
+| `GOPROXY` | `https://proxy.golang.org,direct` | 构建镜像 Go 依赖代理，国内默认 `.env.example` 里给 `https://goproxy.cn,direct` |
 
-## 2. 基座网关自身的配置与账号
+## 2. 日常使用要关心的只有一件事
 
-以下全部在**基座原生面板**（默认 `http://127.0.0.1:8788/`）里管理，与纯上游完全一致：
+**改基座面板口令要同步给模块环境变量**：基座原生面板的登录口令存在基座 `accounts/settings.json` 里。如果你在原生面板「设置 → 修改面板密码」里把 `admin` 改成了新密码，请同步在 `.env` 设置 `WB_PANEL_PASSWORD=<新密码>` 并执行 `docker compose up -d`，否则模块后台通过 API 读写基座 Key/模型时会被基座拒绝 401（集成页「用户管理/模型广场/运营后台」里看到的基座网关连接状态也会提示异常）。
 
-- 登录原生面板、导入/登录模型账号（OAuth / 凭证导入）、管理号池与账号权重；
-- 调整出口 realm（国际版 / 国内版）、模型白名单、代理槽、TLS 指纹、签到任务；
-- 查看网关原生用量与运行日志。
+## 3. 本地直跑的环境变量
 
-模块后台的「模型管理 / 网关配置 / 渠道」等管理页通过基座管理面接口读取与下发（所以上面说的 `WB_PANEL_PASSWORD` 一致很重要）。如果改了基座面板口令却没改 `WB_PANEL_PASSWORD`，模块页面本身仍可访问，但模块同步 Key/模型到基座会因基座返回 401 而失败。
-
-## 3. 本地源码直跑时的模块环境变量
-
-本地直接跑上游启动脚本（`start-wb-proxy.bat` / `start-wb-proxy.sh` / `python backend/wb_upgrade.py`）会自动加载 `modules/` 挂钩。默认模块数据目录为仓库下 `portal-data/`，可用环境变量覆盖：
-
-| 变量 | 说明 |
-|---|---|
-| `WB_MODULE_DATA_DIR` | 覆盖模块数据目录（默认 `<repo>/portal-data`） |
-| `WB_SUITE_SKIP_MODULES=1` | 临时禁用模块挂载，纯运行原生网关（调试用） |
+本地跑上游 `start-wb-proxy.bat` / `start-wb-proxy.sh` 时模块自动挂载：
+- 模块数据目录默认 `<仓库>/portal-data/`（可用 `WB_MODULE_DATA_DIR` 覆盖）；
+- 临时禁用模块：设 `WB_SUITE_SKIP_MODULES=1` 启动，即为纯上游网关。

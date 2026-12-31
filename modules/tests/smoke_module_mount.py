@@ -149,81 +149,55 @@ def main():
                 time.sleep(0.5)
             check(base_ready, "上游基座 wb_upgrade.py 启动并就绪（单端口 %d）" % port)
 
-            # 基座首页是上游原生 dashboard，并注入模块入口按钮
+            # 基座首页直接是上游原生 dashboard.html（集成侧栏分组与扩展脚本），无任何跳转按钮或二次页面
             st, _, hdrs, html = http_req(port, "GET", "/")
-            check(st == 200 and "panelPwdInput" in html and 'href="/portal"' in html,
-                  "基座首页保持上游原生面板，并含「用户门户 / 运营模块」入口按钮")
+            check(st == 200 and "panelPwdInput" in html and 'id="modNavGroup"' in html
+                  and 'data-next-tab="modUsers"' in html and "/module-assets/panel-ext.js" in html
+                  and 'href="/portal"' not in html,
+                  "基座原生 dashboard.html 直接内嵌「用户与运营」导航分组，无 /portal 跳转")
 
-            # 模块页面与静态资源挂在 /portal 下
-            st, _, _, mhtml = http_req(port, "GET", "/portal")
-            check(st == 200 and "/portal-assets/app.js" in mhtml and "/portal-assets/app.css" in mhtml,
-                  "同端口 /portal 返回模块页面（引用 /portal-assets 静态资源）")
-            st, _, ch, _ = http_req(port, "GET", "/portal-assets/app.js")
-            check(st == 200 and any(k.lower() == "content-type" and "javascript" in v.lower() for k, v in ch),
-                  "模块 JS 资源 /portal-assets/app.js 正常返回")
-
-            # 模块 API 与基座 API 各自归属
-            st, pub, _, _ = http_req(port, "GET", "/api/public/config")
-            pub_data = pub.get("data") if isinstance(pub, dict) and "data" in pub and isinstance(pub.get("data"), dict) and "site_name" not in pub else pub
-            gw_shown = (pub.get("gateway_base_url") or (pub_data or {}).get("gateway_base_url") or "") if isinstance(pub, dict) else ""
-            check(st == 200 and gw_shown.endswith(":%d/v1" % port),
-                  "模块 /api/public/config 200，展示模型 API 地址为基座同端口 /v1（%s）" % gw_shown)
+            st, _, ch, js = http_req(port, "GET", "/module-assets/panel-ext.js")
+            check(st == 200 and "modUsers" in js and "nextGo" in js
+                  and any(k.lower() == "content-type" and "javascript" in v.lower() for k, v in ch),
+                  "原生集成脚本 /module-assets/panel-ext.js 正常返回")
 
             st, ext_res, _, _ = http_req(port, "GET", "/api/external/keys")
             check(isinstance(ext_res, dict) and isinstance(ext_res.get("error"), dict),
                   "基座自身 /api/external/* 未被模块抢占（返回网关原生错误结构）")
 
-            # 模块登录并创建用户 Key
-            before = snapshot_files(mod_data / "outbox")
-            st, sres, _, _ = http_req(port, "POST", "/api/auth/login", {
-                "email": ADMIN_EMAIL, "password": ADMIN_PW, "fingerprint": "fp-mod"})
-            cid = ((sres or {}).get("data") or {}).get("id") or ((sres or {}).get("data") or {}).get("challenge_id")
-            if not cid:
-                raise AssertionError("login start 响应异常：" + json.dumps(sres, ensure_ascii=False)[:400])
-            check(st == 200 and bool(cid), "模块管理员登录第一步（模块 /api/auth/login）")
-            code = latest_code(mod_data / "outbox", before)
-            st, ver, vh, _ = http_req(port, "POST", "/api/auth/login/verify", {
-                "id": cid, "challenge_id": cid, "email": ADMIN_EMAIL,
-                "code": code, "fingerprint": "fp-mod"})
-            cookies = [v for k, v in vh if k.lower() == "set-cookie"]
-            check(st == 200 and cookies, "模块邮箱 OTP 验证并签发模块会话 Cookie")
-            cookie = cookies[0].split(";", 1)[0]
-            st, me, _, _ = http_req(port, "GET", "/api/me", headers={"Cookie": cookie})
-            csrf = ((me or {}).get("data") or {}).get("csrf") or ""
-            check(st == 200 and bool(csrf), "模块 /api/me 获取 CSRF")
-            auth = {"Cookie": cookie, "X-CSRF-Token": csrf}
+            # 鉴权：未带面板令牌 401；带基座面板 X-Panel-Token 直接调模块管理接口（零二次登录）
+            st, _, _, _ = http_req(port, "GET", "/api/admin/users")
+            check(st == 401, "未带基座面板令牌访问模块管理接口返回 401")
+            ptok = {"X-Panel-Token": _panel_token(port)}
+            st, users_res, _, _ = http_req(port, "GET", "/api/admin/users", headers=ptok)
+            check(st == 200 and users_res.get("ok") and isinstance(users_res.get("data"), dict),
+                  "仅凭基座 X-Panel-Token 直接调模块 /api/admin/users 返回 200（免二次登录）")
 
-            before_su = snapshot_files(mod_data / "outbox")
-            st, su, _, _ = http_req(port, "POST", "/api/auth/step-up/start",
-                                    {"action": "key_create"}, headers=auth)
-            su_id = ((su or {}).get("data") or {}).get("id")
-            su_code = latest_code(mod_data / "outbox", before_su)
-            st, created, _, _ = http_req(port, "POST", "/api/keys/create", {
-                "name": "module-key", "step_up_challenge_id": su_id,
-                "step_up_code": su_code,
-                "idempotency_key": "mod-key-%d" % int(time.time()),
-            }, headers=auth)
-            plain_key = ((created or {}).get("data") or {}).get("api_key") or ""
-            check(st == 200 and plain_key.startswith("sk-wb-"), "模块为用户签发 sk-wb- Key")
+            new_email = "nativeuser%d@test.local" % int(time.time())
+            st, created_u, _, _ = http_req(port, "POST", "/api/admin/users/create", {
+                "email": new_email, "password": "TestOnly#Pass2026", "plan": "plus",
+            }, headers=ptok)
+            cdata = (created_u or {}).get("data") or {}
+            uid = cdata.get("user_id")
+            check(st == 200 and uid and cdata.get("key_provisioned"),
+                  "模块管理接口新建用户并自动下发 sk-wb- Key 到基座")
 
-            # 直接请求基座原生 /v1/models（不经门户代理）
-            st, bm, _, _ = http_req(port, "GET", "/v1/models",
-                                    headers={"Authorization": "Bearer " + plain_key}, timeout=40)
-            check(st == 200 and isinstance(bm.get("data"), list),
-                  "模块签发的 Key 直接调用基座原生 /v1/models 返回 200（%d 个模型）"
-                  % len(bm.get("data") or []))
+            st, patched, _, _ = http_req(port, "PATCH", "/api/admin/users/%d" % uid,
+                                         {"plan": "pro"}, headers=ptok)
+            check(st == 200 and (patched or {}).get("ok"),
+                  "仅凭基座面板令牌 PATCH 修改用户套餐（内部面板授权标记生效）")
 
             st, bset, _, _ = http_req(port, "GET", "/settings",
                                       headers={"X-Panel-Token": _panel_token(port)}, timeout=20)
             check(st == 200 and any(k.get("name", "").startswith("portal:") for k in (bset.get("api_keys") or [])),
                   "模块签发的 Key 已真实写入基座网关 api_keys 列表")
 
-            # 同一 keep-alive 连接连续拉模块接口，验证响应帧严格对齐（防串响应头/串帧）
+            # 同一 keep-alive 连接连续拉模块管理接口（带面板令牌），验证响应帧严格对齐
             kc = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
             ka_ok = True
-            for path in ("/api/usage", "/api/admin/stats", "/api/admin/ops", "/api/usage",
-                         "/api/admin/stats", "/api/me", "/api/admin/stats", "/api/me"):
-                kc.request("GET", path, headers={"Cookie": cookie})
+            for path in ("/api/admin/users", "/api/admin/stats", "/api/admin/models", "/api/admin/users",
+                         "/api/admin/stats", "/api/admin/plans", "/api/admin/stats", "/api/admin/users"):
+                kc.request("GET", path, headers=ptok)
                 r = kc.getresponse()
                 raw = r.read()
                 try:

@@ -1,42 +1,35 @@
-# AGENTS.md · 仓库维护指南（基座 + 模块）
+# AGENTS.md · 维护指南（基座内原生集成）
 
-本仓库是 **WorkBuddy2API-Hub 网关为基座，门户功能作为模块挂载** 的项目。
+本项目以 **上游 `workbuddy2api-hub` 为唯一基座**，用户的门户业务模块**直接集成在上游原生 `frontend/dashboard.html` 的侧栏页签与内容容器里**。
 
-## 架构红线
+## 架构红线（违者就是在退回旧错误路线）
 
-1. **基座就是上游网关本身**：
-   - 容器入口是上游原版 `docker-entrypoint.sh`（`wb_upgrade.py --lan`），不要改成门户 `run.py` 或自定义编排器。
-   - 原生首页 `/` 是上游 `frontend/dashboard.html`（`WorkBuddy gateway console`），不要重定向到门户首页。
-   - 数据面 `/v1/*`、网关管理路由 `/settings`、`/accounts`、`/panel/*`、`/usage/*`、`/health` 永远走基座 `Handler`（`super()`），模块不得拦截 `/v1`。
-   - 基座对外只用一个端口（默认 8788）。
-2. **模块只做增量**：
-   - 模块代码放在 `modules/`（`bridge.py` + `wbportal/`），不独立部署、不自己监听端口。
-   - 模块只挂 `/portal`、`/portal-assets/*` 和 `/api/*`（**必须排除** `/api/external*`，这是基座自己的外部接口）。
-   - 不允许用 iframe 当主要集成方式；模块 UI 通过链接 `/portal` 从基座首页进入，模块内路由都是 `#/...` 哈希。
-3. **挂载器 `modules/bridge.py` 的三个铁律**：
-   - 模块 API 分发浅实例 `ph` 前必须 `ph.__dict__.pop("_headers_buffer", None)`（防止串响应头）。
-   - 非 GET 的模块 API 响应后设 `handler.close_connection = True`（防未读 body 残留污染后续请求）。
-   - 初始化顺序：**先创建 `wbportal.api.Api`（安装 BackupManager 的 Store 门禁），再 `portal.bootstrap()` / `portal.start_background()`**。
-   - 首页注入按钮时必须强制 `Accept-Encoding: identity`（上游 `/` 默认给 gzip，改字节不剥离压缩头会弄坏压缩流）。
+1. **不允许再出现跳转页或第二套 UI**：
+   - 不得新增 `/portal` 之类独立 SPA 页面；不得注入浮动跳转按钮；不得使用 iframe 嵌模块页面。
+   - `modules/wbportal/` 只保留 Python 业务模块，**没有也不恢复 `web/` 前端目录**。
+2. **页签必须挂在原生面板里**：
+   - 新页签写在 `frontend/dashboard.html` 的 `#nextNav` 中（`id="modNavGroup"`，`.next-nav-item` + `data-next-tab` + `nextGo('...')`），页面内容是 `.main-page` 容器，由 `modules/static/panel-ext.js` 渲染。
+   - `panel-ext.js` 包裹了 `window.nextGo` 与 `window.switchMainTab`：切到上游原生 tab 时必须 `hideModPages()` 并调用原函数，保证上游原有 11 个页签行为 100% 不变。
+3. **单基座端口与启动方式**：
+   - 容器入口永远是上游原版 `docker-entrypoint.sh`（`wb_upgrade.py`），端口默认 8788，无额外服务端口。
+   - 数据面 `/v1/*`、基座 `/settings`、`/accounts`、`/panel/*` 等全部 `super().do_*()` 交基座原生处理。
+4. **后端路由分发安全约束（`modules/bridge.py`）**：
+   - 模块只接管 `/module-assets/*` 与 `/api/admin/*`。
+   - `/api/admin/*` 必须先通过基座 `handler._panel_ok()`（原生 `X-Panel-Token`）校验，且只执行 `ROUTES` 中 `auth == "admin"` 的接口。
+   - 直接 Python 调用 `getattr(api_obj, handler_name)(ctx, **groups)` 返回字典，用 `_send_json` 一次性写响应；**不要退回浅实例 HTTP Handler 拷贝 `wfile`/`_headers_buffer` 的做法**。
+   - `ctx["panel_authenticated"] = True` 只允许在 `_panel_ok()` 通过后在服务端构造（对应 `api.py` `_step_up` 的内部短路），严禁从请求体读取或信任客户端同名参数。
+5. **初始化顺序铁律**：模块后台必须先创建 `Api`（安装 BackupManager 的 Store 连接门禁），再执行 `portal.bootstrap()` 和 `portal.start_background()`。
 
-## 常用验证命令
+## 验证命令
 
 ```bash
-# 模块配置单测
 python -m unittest modules.tests.test_bridge -v
-
-# 基座+模块端到端冒烟（启动上游原生 wb_upgrade.py）
 python -X utf8 modules/tests/smoke_module_mount.py
-
-# 上游基座回归
 python tests/run_all.py settings --jobs 4
 python tests/run_all.py accounts --jobs 4
-
-# Docker（上游基座 Dockerfile）
-docker compose build
-docker compose up -d
+docker compose build && docker compose up -d
 ```
 
-## 敏感数据忽略
+## 不入库内容
 
-`.env`、`accounts/`、`usage/`、`portal-data/` 均已 `.gitignore`。不要提交真实账号凭证、`settings.json`、模块 `portal.db` 或口令文件。
+`.env`、`accounts/`、`usage/`、`portal-data/` 均在 `.gitignore` 内，禁止提交账号凭证、数据库或密钥文件。

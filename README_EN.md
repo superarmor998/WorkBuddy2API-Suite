@@ -1,23 +1,20 @@
-# WorkBuddy2API-Hub · Base + Portal Modules
+# WorkBuddy2API-Hub · Native Module Integration
 
 English | [简体中文](README.md)
 
-**WorkBuddy2API-Hub is the base. Your portal features are added as in-process modules — not the other way around.**
+**Built on top of upstream `workbuddy2api-hub`. Portal features are integrated directly into upstream's own `dashboard.html` and backend routes — no jump links, no separate page, no second login.**
 
-## Base (upstream `workbuddy2api-hub` v2.9.7)
+## What you get
 
-- Runs via upstream's own `docker-entrypoint.sh` → `wb_upgrade.py` → `wb_proxy.py` (or upstream `start-wb-proxy.*` scripts locally).
-- Listens on the base gateway port (default **8788**), with upstream `dashboard.html` as the `/` homepage, native `/v1/*` inference, native `/settings`, `/accounts`, `/panel/*` management routes, and upstream `./accounts` / `./usage` data directories.
-- `Dockerfile` is upstream's original (compiling Go `wb-gateway` and the uTLS bridge) with one added line `COPY modules/ /app/modules/` and `GOPROXY` build args. `docker-entrypoint.sh` is untouched.
-
-## Added Modules (`modules/`)
-
-- A tiny optional hook `_install_optional_modules()` in `backend/wb_proxy.py` wraps the base `Handler` into `ModuleGatewayHandler` (skipped automatically if `modules/` is absent, `WB_SUITE_SKIP_MODULES=1`, or inside a Go worker).
-- The module only mounts:
-  - `/portal` and `/portal-assets/*` — the user portal / admin web UI (registration, email OTP, `sk-wb-` self-service API keys, model plaza, usage, plans & payments, redeem codes, invites, announcements and an admin console);
-  - `/api/*` **excluding `/api/external/*`** (which belongs to the base) — module JSON APIs.
-- A single link button "用户门户 / 运营模块 →" is injected into the base `/` HTML (using uncompressed `identity` transfer so gzip is never corrupted), opening `/portal` in a new tab on the same port.
-- Module-issued `sk-wb-` keys are pushed into the base `api_keys` via `/settings/save` upsert, so users call the **base's native `/v1` directly**. Usage is pulled back into the module from `/usage/recent` (`usage.source="http"`, default 60s interval).
+- Runs through upstream's unmodified launcher chain: `docker-entrypoint.sh` → `wb_upgrade.py` → `wb_proxy.py` on port **8788** (or upstream `start-wb-proxy.*` scripts locally).
+- Visiting `/` serves upstream's native purple `WorkBuddy gateway console` (`frontend/dashboard.html`) — with a new native sidebar group **用户与运营** added directly inside `#nextNav`:
+  - **用户管理 (`modUsers`)** — list users, create users (auto-provisions `sk-wb-` keys into the base `api_keys`), change plan, suspend/enable, reset password.
+  - **模型广场 (`modModels`)** — base-synced model catalog with tier & visibility toggles, plus manual re-sync from base.
+  - **套餐与兑换 (`modPlans`)** — plan quota/concurrency editing and redeem code generation/toggling.
+  - **运营后台 (`modOps`)** — gateway sync health, on-demand usage sync, announcements, audit log.
+- Clicking a new tab switches `.main-page` sections **inside the same page** (`/?tab=modUsers`), styled with upstream's own CSS variables and `.card` / `table` / `.badge` / `button` classes. Upstream's original 11 tabs continue to work untouched.
+- Authentication reuses upstream's `X-Panel-Token` session: `/api/admin/*` requires `self._panel_ok()` and then calls `wbportal.api.Api` handler methods in-process. There is no second login and no proxy hop to another HTTP server.
+- `/v1/*` inference goes 100% to the base's native routes with module-provisioned `sk-wb-` keys.
 
 ## Quick Start
 
@@ -28,15 +25,9 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-- Base native dashboard: `http://127.0.0.1:8788/` (default password `admin` if untouched)
-- Portal module: `http://127.0.0.1:8788/portal`
-- Model API: `http://127.0.0.1:8788/v1` with a module-issued `sk-wb-` key
+Open `http://127.0.0.1:8788/`, log in with the base panel password (upstream default `admin`), and click the new sidebar items.
 
-Module admin credentials (see `.env.example`):
-- Email: `WB_MODULE_ADMIN_EMAIL` (default `admin@portal.local`)
-- Initial password: `WB_MODULE_ADMIN_PASSWORD` or `portal-data/bootstrap-admin.txt` if auto-generated
-- Verification codes (default `file` backend): newest file in `portal-data/outbox/`
-- If you change the base panel password, set `WB_PANEL_PASSWORD` in `.env` to the same value so the module can still manage base keys.
+**Password note**: if you change the base panel password, set `WB_PANEL_PASSWORD` in `.env` to the same value and run `docker compose up -d` so the module backend can keep syncing keys, models and usage to the base gateway.
 
 ## Tests
 
@@ -47,8 +38,11 @@ python tests/run_all.py settings --jobs 4
 python tests/run_all.py accounts --jobs 4
 ```
 
-## License & Notes
+## Notes & License
 
-MIT License. Base from `niyouqianma/workbuddy2api-hub` (MIT, original LICENSE in `docs/upstream/LICENSE-gateway`); module from `Workbuddy2API-Hub-Portal` (MIT). See [UPSTREAM_BASE.md](UPSTREAM_BASE.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/UPSTREAM_SYNC.md](docs/UPSTREAM_SYNC.md).
+- Requires `WB_GATEWAY_ENGINE=python` (default) for the in-process module.
+- Module usage ledger pulls from `/usage/recent` every 60s (`usage.poll_seconds`).
 
-Use only in environments and with accounts you are authorized to operate.
+MIT License. Base from `niyouqianma/workbuddy2api-hub` (MIT); module business logic from `Workbuddy2API-Hub-Portal` (MIT). See [UPSTREAM_BASE.md](UPSTREAM_BASE.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/UPSTREAM_SYNC.md](docs/UPSTREAM_SYNC.md).
+
+Use only with accounts and environments you are authorized to operate.

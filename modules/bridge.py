@@ -1,31 +1,24 @@
-"""把用户门户功能模块挂载到上游 WorkBuddy2API-Hub 网关的 Handler 上。
+"""把用户功能模块直接集成到上游 WorkBuddy2API-Hub 网关基座里（无跳转页、无第二套界面）。
 
-基座保持不变的部分：
-* 进程与启动器：上游 wb_upgrade.py / wb_proxy.py（Docker 为上游原版 docker-entrypoint.sh）。
-* 端口：只有基座自己的 HTTP 端口（默认 8788），模块不监听任何新端口。
-* 首页与原生面板：`/` 仍是上游原生 dashboard.html，仅在页面右下角注入一个通往 `/portal` 的入口按钮。
-* 数据面：`/v1/*` 完全交给基座原生 Handler 处理（支持 Python / Go 原生引擎的 `python` 主进程）。
-* 面板管理接口：`/panel/*`、`/settings*`、`/accounts*`、`/usage/*`、`/health` 全部仍走基座原生逻辑。
-
-模块新增的部分（只做增量，不与基座抢路由）：
-* 页面：`/portal`（以及静态资源 `/portal-assets/*`），用户注册登录、自助 Key、模型广场、用量、套餐充值。
-* 模块 API：`/api/*`（上游自身仅使用 `/api/external/*`，已明确排除，零路由冲突）。
-* 模块与基座的内部协作：模块通过 GatewayClient 连基座回环地址 `http://127.0.0.1:<基座端口>`，
-  用 upsert（deleted_api_key_ids=[]）把用户 Key 下发进基座 `api_keys`，用 `usage.source="http"`
-  从基座 `/usage/recent` 读取用量记入门户用户账本。
+集成方式：
+1. 前端集成：上游原版 frontend/dashboard.html 的左侧导航里新增「用户与运营」原生分组，
+   加载 /module-assets/panel-ext.js 与 panel-ext.css（同源自托管脚本）。
+   新页签在上游 dashboard 的 <section class="main-page"> 内容区里渲染，使用上游面板自身的样式类与配色。
+2. 后端集成：模块路由只暴露 /api/admin/*（上游网关自身不使用该前缀），且必须携带基座原生的
+   X-Panel-Token 通过基座 _panel_ok() 校验。校验通过后直接在 Python 进程内调用模块 wbportal.Api
+   的对应路由方法返回 JSON——不套第二层 HTTP Handler，不存在浅实例分帧/双写问题，也无需二次登录。
+3. 其它一切路径（`/` 首页、`/v1/*` 数据面、`/settings`、`/accounts`、`/panel/*`、`/health` 等）
+   100% 走基座原生 Handler，模块不做任何跳转或 HTML 注入。
 """
 
 from __future__ import annotations
 
-import io
 import json
 import logging
 import os
-import re
 import sys
 import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -33,40 +26,27 @@ from pathlib import Path
 LOG = logging.getLogger("wb-modules.bridge")
 
 MODULE_DIR = Path(__file__).resolve().parent
-WEB_DIR = (MODULE_DIR / "wbportal" / "web").resolve()
+STATIC_DIR = (MODULE_DIR / "static").resolve()
 
 _STATIC_TYPES = {
-    ".html": "text/html; charset=utf-8",
     ".js": "application/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".svg": "image/svg+xml",
-    ".png": "image/png",
-    ".ico": "image/x-icon",
-    ".webmanifest": "application/manifest+json",
-    ".json": "application/json; charset=utf-8",
 }
-
-_ENTRY_ANCHOR = (
-    '<a href="/portal" target="_blank" rel="noopener" '
-    'style="position:fixed;right:22px;bottom:22px;z-index:99999;display:inline-block;'
-    'padding:12px 20px;border-radius:999px;background:#5b45e0;color:#ffffff;font-size:14px;'
-    'font-weight:600;text-decoration:none;box-shadow:0 6px 20px rgba(91,69,224,.35);'
-    'font-family:system-ui,-apple-system,sans-serif;">用户门户 / 运营模块 →</a>'
-)
 
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 _STATE_LOCK = threading.RLock()
-_PORT_EVENT = threading.Event()
 _READY = threading.Event()
+_PORT_EVENT = threading.Event()
 _BOUND_PORT = int(os.environ.get("PORT") or "8788")
 
 _API_OBJ = None
-_PORTAL_HANDLER_CLS = None
 _PORTAL_OBJ = None
 _STORE_OBJ = None
 _BOOT_ERROR = ""
 _BOOT_THREAD_STARTED = False
+_ADMIN_CACHE = None
 
 
 def _module_data_dir() -> Path:
@@ -78,18 +58,18 @@ def _module_data_dir() -> Path:
     return (MODULE_DIR.parent / "portal-data").resolve()
 
 
-def _send_module_json(handler, status, payload):
-    import json
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+def _send_json(handler, status, payload, extra_headers=None):
+    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json; charset=utf-8")
     handler.send_header("Content-Length", str(len(body)))
     handler.send_header("Cache-Control", "no-store")
     handler.send_header("X-Content-Type-Options", "nosniff")
+    for name, value in (extra_headers or []):
+        handler.send_header(str(name), str(value))
     if status >= 500:
-        handler.send_header("Retry-After", "2")
-        handler.close_connection = True
         handler.send_header("Connection", "close")
+        handler.close_connection = True
     handler.end_headers()
     try:
         if getattr(handler, "command", "") != "HEAD":
@@ -99,131 +79,151 @@ def _send_module_json(handler, status, payload):
         handler.close_connection = True
 
 
-def _send_bytes(handler, status, data, content_type, cache_control="no-cache"):
-    handler.send_response(status)
-    handler.send_header("Content-Type", content_type)
+def _serve_static(handler, path):
+    rel = path[len("/module-assets/"):]
+    if "/" in rel or "\\" in rel or rel.startswith(".") or not rel:
+        _send_json(handler, 404, {"ok": False, "message": "not found"})
+        return
+    ext = os.path.splitext(rel)[1].lower()
+    if ext not in _STATIC_TYPES:
+        _send_json(handler, 404, {"ok": False, "message": "not found"})
+        return
+    full = (STATIC_DIR / rel).resolve()
+    if STATIC_DIR not in full.parents or not full.is_file():
+        _send_json(handler, 404, {"ok": False, "message": "not found"})
+        return
+    data = full.read_bytes()
+    handler.send_response(200)
+    handler.send_header("Content-Type", _STATIC_TYPES[ext])
     handler.send_header("Content-Length", str(len(data)))
-    handler.send_header("Cache-Control", cache_control)
+    handler.send_header("Cache-Control", "public, max-age=60")
     handler.send_header("X-Content-Type-Options", "nosniff")
-    handler.send_header("Referrer-Policy", "no-referrer")
-    handler.send_header("X-Frame-Options", "DENY")
     handler.end_headers()
-    try:
-        if getattr(handler, "command", "") != "HEAD":
-            handler.wfile.write(data)
-            handler.wfile.flush()
-    except OSError:
-        handler.close_connection = True
-
-
-def _serve_module_index(handler):
-    try:
-        html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
-    except OSError as exc:
-        _send_module_json(handler, 500, {"ok": False, "message": "模块页面缺失：%s" % exc})
-        return
-    html = (html.replace('href="/app.css"', 'href="/portal-assets/app.css"')
-                .replace('src="/app.js"', 'src="/portal-assets/app.js"')
-                .replace('src="/gateway-admin.js"', 'src="/portal-assets/gateway-admin.js"')
-                .replace('href="/favicon.svg"', 'href="/portal-assets/favicon.svg"'))
-    _send_bytes(handler, 200, html.encode("utf-8"), "text/html; charset=utf-8", "no-cache")
-
-
-def _serve_module_asset(handler, path):
-    try:
-        rel = urllib.parse.unquote(path[len("/portal-assets/"):], encoding="utf-8", errors="strict")
-    except Exception:
-        _send_module_json(handler, 400, {"ok": False, "message": "路径编码错误"})
-        return
-    parts = [p for p in rel.replace("\\", "/").split("/") if p]
-    if not parts or any(p.startswith(".") or p == ".." for p in parts) or "\x00" in rel:
-        _send_module_json(handler, 404, {"ok": False, "message": "not found"})
-        return
-    web_root = os.path.realpath(str(WEB_DIR))
-    full = os.path.realpath(os.path.join(web_root, *parts))
-    if full != web_root and not full.startswith(web_root + os.sep):
-        _send_module_json(handler, 404, {"ok": False, "message": "not found"})
-        return
-    if not os.path.isfile(full):
-        _send_module_json(handler, 404, {"ok": False, "message": "not found"})
-        return
-    ext = os.path.splitext(full)[1].lower()
-    ctype = _STATIC_TYPES.get(ext, "application/octet-stream")
-    try:
-        raw = Path(full).read_bytes()
-    except OSError as exc:
-        _send_module_json(handler, 500, {"ok": False, "message": str(exc)})
-        return
-    if ext == ".js":
-        text = raw.decode("utf-8")
-        text = text.replace('"/assets/', '"/portal-assets/assets/').replace("'/assets/", "'/portal-assets/assets/")
-        raw = text.encode("utf-8")
-    _send_bytes(handler, 200, raw, ctype, "public, max-age=60")
-
-
-def _serve_base_dashboard_with_entry(handler, call_super_get):
-    """调用基座原生 do_GET 生成首页，注入通往 /portal 的入口链接，不改磁盘上的 dashboard.html。"""
-    buf = io.BytesIO()
-    orig_wfile = handler.wfile
-    # 上游 _dashboard 在客户端支持时发 gzip 压缩流；我们要在 HTML 中注入入口按钮，
-    # 因此强制 identity 未压缩传输并去掉 If-None-Match，保证拿到完整明文 HTML。
-    saved_ae = handler.headers.get("Accept-Encoding")
-    try:
-        if "Accept-Encoding" in handler.headers:
-            del handler.headers["Accept-Encoding"]
-        handler.headers["Accept-Encoding"] = "identity"
-        if "If-None-Match" in handler.headers:
-            del handler.headers["If-None-Match"]
-        handler.wfile = buf
-        call_super_get()
-    finally:
-        handler.wfile = orig_wfile
-        if "Accept-Encoding" in handler.headers:
-            del handler.headers["Accept-Encoding"]
-        if saved_ae is not None:
-            handler.headers["Accept-Encoding"] = saved_ae
-    raw = buf.getvalue()
-    idx = raw.find(b"\r\n\r\n")
-    if idx < 0:
-        orig_wfile.write(raw)
-        orig_wfile.flush()
-        return
-    head = raw[:idx + 4].decode("iso-8859-1")
-    body_bytes = raw[idx + 4:]
-    content_type_match = re.search(r"(?im)^Content-Type:\s*([^\r\n]+)", head)
-    is_html = content_type_match and "text/html" in content_type_match.group(1).lower()
-    if is_html:
-        text = body_bytes.decode("utf-8", "replace")
-        anchor = _ENTRY_ANCHOR
-        if "</body>" in text:
-            text = text.replace("</body>", anchor + "</body>", 1)
-        else:
-            text += anchor
-        body_bytes = text.encode("utf-8")
-        head = re.sub(r"(?im)^Content-Length:\s*\d+\s*\r\n", "Content-Length: %d\r\n" % len(body_bytes), head)
-        head = re.sub(r"(?im)^Transfer-Encoding:[^\r\n]*\r\n", "", head)
-        head = re.sub(r"(?im)^Content-Encoding:[^\r\n]*\r\n", "", head)
-        head = re.sub(r"(?im)^Connection:[^\r\n]*\r\n", "", head)
-        head = head.replace("\r\n\r\n", "\r\nConnection: close\r\n\r\n", 1)
-        handler.close_connection = True
-    out = head.encode("iso-8859-1") + body_bytes
-    handler.wfile.write(out)
+    if getattr(handler, "command", "") != "HEAD":
+        handler.wfile.write(data)
     handler.wfile.flush()
 
 
-def _note_port(server):
+def _read_json_body(handler):
     try:
-        port = int(server.server_address[1])
-    except Exception:
-        return
-    global _BOUND_PORT
+        length = int(handler.headers.get("Content-Length") or 0)
+    except (TypeError, ValueError):
+        length = 0
+    if length < 0 or length > 4 * 1024 * 1024:
+        raise ValueError("请求体过大")
+    raw = handler.rfile.read(length) if length else b""
+    if not raw:
+        return {}
+    return json.loads(raw.decode("utf-8"))
+
+
+def _admin_user():
+    global _ADMIN_CACHE
     with _STATE_LOCK:
-        _BOUND_PORT = port
-    _PORT_EVENT.set()
+        if _ADMIN_CACHE is not None:
+            u = dict(_ADMIN_CACHE)
+            u["must_change_password"] = 0
+            return u
+        store = _STORE_OBJ
+    rows = store.query("SELECT * FROM users WHERE role='admin' ORDER BY id LIMIT 1")
+    if not rows:
+        raise RuntimeError("模块管理员尚未初始化完成")
+    u = dict(rows[0])
+    with _STATE_LOCK:
+        _ADMIN_CACHE = dict(u)
+    u["must_change_password"] = 0
+    return u
 
 
-def _build_portal_config(port, data_dir):
-    """生成模块配置：数据库在独立模块目录，网关指向基座回环地址，用量走 http 拉基座 /usage/recent。"""
+def _dispatch_admin_api(handler, method, path):
+    # 通过上游基座自身的面板令牌校验（X-Panel-Token）
+    if not handler._panel_ok():
+        _send_json(handler, 401, {"ok": False, "error": "unauthorized",
+                                  "message": "请先登录基座面板"})
+        return
+    if not _READY.wait(timeout=20):
+        _send_json(handler, 503, {
+            "ok": False, "error": "modules_starting",
+            "message": ("功能模块初始化失败：" + _BOOT_ERROR) if _BOOT_ERROR
+                       else "功能模块正在启动，请稍后重试"})
+        return
+
+    try:
+        payload = _read_json_body(handler)
+        if not isinstance(payload, dict):
+            payload = {"value": payload}
+    except Exception as exc:
+        _send_json(handler, 400, {"ok": False, "message": "请求体不是合法 JSON：%s" % exc})
+        return
+
+    from wbportal.api import ROUTES, PortalError
+    from wbportal.gateway import GatewayError
+
+    match = None
+    for route_method, pattern, handler_name, auth in ROUTES:
+        if route_method != method:
+            continue
+        found = pattern.match(path)
+        if found:
+            match = (handler_name, auth, found.groupdict())
+            break
+    if match is None:
+        _send_json(handler, 404, {"ok": False, "error": "not_found", "message": "模块接口不存在"})
+        return
+    handler_name, auth, groups = match
+    if auth != "admin":
+        _send_json(handler, 403, {"ok": False, "error": "forbidden",
+                                  "message": "面板会话仅开放管理模块接口"})
+        return
+
+    # 路径参数做基础 URL 解码
+    clean_groups = {k: urllib.parse.unquote(str(v)) for k, v in groups.items()}
+    user = _admin_user()
+    peer = str((handler.client_address or ("",))[0] or "")
+    ctx = {
+        "payload": payload,
+        "query": urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path or "").query),
+        "user": user,
+        "token": "",
+        "token_digest": "",
+        "session": {},
+        "csrf": "",
+        "ip": peer,
+        "ua": str(handler.headers.get("User-Agent") or "")[:200],
+        "headers": handler.headers,
+        "panel_authenticated": True,  # 服务端内部标记：已通过基座 _panel_ok()
+    }
+
+    api_obj = _API_OBJ
+    try:
+        result = getattr(api_obj, handler_name)(ctx, **clean_groups)
+        if not isinstance(result, tuple) or len(result) < 2:
+            _send_json(handler, 500, {"ok": False, "message": "模块接口返回非 JSON 内容"})
+            return
+        status, body = result[0], result[1]
+        extra_headers = result[2] if len(result) >= 3 and isinstance(result[2], list) else []
+        if isinstance(body, (bytes, bytearray)) or not isinstance(body, (dict, list)):
+            _send_json(handler, 400, {"ok": False, "message": "该接口不支持面板内嵌调用"})
+            return
+        extra_headers = [(n, v) for n, v in extra_headers
+                         if str(n).lower() not in ("content-type", "content-length", "set-cookie", "connection")]
+        _send_json(handler, int(status), body, extra_headers=extra_headers)
+    except PortalError as exc:
+        body = {"ok": False, "error": getattr(exc, "code", "bad_request"),
+                "message": getattr(exc, "message", str(exc))}
+        body.update(getattr(exc, "extra", None) or {})
+        _send_json(handler, int(getattr(exc, "status", 400) or 400), body)
+    except GatewayError as exc:
+        _send_json(handler, int(getattr(exc, "status", 502) or 502),
+                   {"ok": False, "error": "gateway_error", "message": str(exc)})
+    except Exception as exc:
+        import traceback
+        LOG.warning("模块接口异常 %s %s：%s", method, path, exc)
+        _send_json(handler, 500, {"ok": False, "error": "internal_error",
+                                  "message": str(exc)[:300]})
+
+
+def _module_data_dir_cfg(port, data_dir):
     modules_path = str(MODULE_DIR)
     if modules_path not in sys.path:
         sys.path.insert(0, modules_path)
@@ -260,12 +260,12 @@ def _build_portal_config(port, data_dir):
         "database": str(data_dir / "portal.db"),
         "gateway": {
             "base_url": "http://127.0.0.1:%d" % int(port),
-            "panel_password": panel_password,  # 明文只在内存（不写配置盘；环境变量未设时为空）
-            "panel_password_env": "WB_PANEL_PASSWORD",
+            "panel_password": "",
+            "panel_password_env": "WB_MODULE_INTERNAL_PANEL_PW",
             "service_key_name": "portal-service（门户自动创建）",
             "timeout_seconds": 30,
             "verify_tls": True,
-            "public_base_url": "",  # 留空 → 模块 UI 展示同端口基座 /v1，恰是基座真实模型接口
+            "public_base_url": "",
             "realm": "",
         },
         "public_gateway_path": "/v1",
@@ -285,7 +285,7 @@ def _build_portal_config(port, data_dir):
             "cookie_secure": "auto",
             "allow_console_otp": smtp_backend != "smtp",
             "allow_private_targets": True,
-            "allow_any_host": not bool(public_url or allowed_hosts),
+            "allow_any_host": True,
             "admin_totp_required": False,
         },
         "models": {"new_models_visible": True, "enforce_visibility": True},
@@ -293,21 +293,14 @@ def _build_portal_config(port, data_dir):
         "usage": {"source": "http", "usage_dir": str(data_dir), "poll_seconds": 60},
         "bootstrap": {
             "admin_email": admin_email,
-            "admin_password_env": "WB_MODULE_ADMIN_PASSWORD",
-            "admin_password": admin_password,  # 仅内存；下面统一写盘后清空内存快照里的副本
+            "admin_password": "",
+            "admin_password_env": "WB_MODULE_INTERNAL_ADMIN_PW",
         },
     }
 
-    # 门户 config.py 的 panel_password 与 bootstrap.admin_password 环境变量优先：
-    # 为避免把明文写进 JSON，这里写入不含明文的落盘配置，再直接在内存 cfg 上注入。
-    safe_cfg = json.loads(json.dumps(cfg, ensure_ascii=False))
-    safe_cfg["gateway"]["panel_password"] = ""
-    safe_cfg["gateway"]["panel_password_env"] = "WB_MODULE_INTERNAL_PANEL_PW"
-    safe_cfg["bootstrap"]["admin_password"] = ""
-    safe_cfg["bootstrap"]["admin_password_env"] = "WB_MODULE_INTERNAL_ADMIN_PW"
     cfg_file = data_dir / "portal.config.json"
     tmp_file = data_dir / "portal.config.json.tmp"
-    tmp_file.write_text(json.dumps(safe_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_file.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(str(tmp_file), str(cfg_file))
     try:
         os.chmod(str(cfg_file), 0o600)
@@ -321,10 +314,9 @@ def _build_portal_config(port, data_dir):
     return loaded
 
 
-def _bootstrap_modules(port):
-    global _API_OBJ, _PORTAL_HANDLER_CLS, _PORTAL_OBJ, _STORE_OBJ, _BOOT_ERROR
+def _bootstrap_modules():
+    global _API_OBJ, _PORTAL_OBJ, _STORE_OBJ, _BOOT_ERROR
     try:
-        # 等基座 HTTP 服务监听就绪（最多等 90 秒）
         deadline = time.time() + 90
         base_port = _BOUND_PORT
         healthy = False
@@ -338,18 +330,18 @@ def _bootstrap_modules(port):
                         break
             except Exception:
                 pass
-            time.sleep(1.0)
+            time.sleep(0.8)
         if not healthy:
-            raise RuntimeError("基座网关 90 秒内未就绪（http://127.0.0.1:%d/health）" % base_port)
+            raise RuntimeError("基座网关 90 秒内未就绪（端口 %d）" % base_port)
 
         data_dir = _module_data_dir()
         data_dir.mkdir(parents=True, exist_ok=True)
-        cfg = _build_portal_config(base_port, data_dir)
+        cfg = _module_data_dir_cfg(base_port, data_dir)
 
         modules_path = str(MODULE_DIR)
         if modules_path not in sys.path:
             sys.path.insert(0, modules_path)
-        from wbportal.api import Api, Handler as PortalHandler
+        from wbportal.api import Api
         from wbportal.gateway import GatewayClient
         from wbportal.mailer import Mailer
         from wbportal.service import Portal
@@ -366,11 +358,8 @@ def _bootstrap_modules(port):
         gateway_client = GatewayClient(cfg, store, log=portal_log)
         portal = Portal(cfg, store, gateway_client, mailer, log=portal_log)
 
-        # 必须先创建 Api（内部 BackupManager 会安装 Store 连接门禁），
-        # 再 bootstrap / start_background，避免 _loop 在跑连接中途被门禁换连接。
+        # 先安装 Api / BackupManager 门禁，再启动模块后台循环与初始化
         api_obj = Api(cfg, portal, log=portal_log)
-        handler_cls = type("ModulePortalBoundHandler", (PortalHandler,), {"api": api_obj})
-
         portal.bootstrap()
         portal.start_background()
 
@@ -378,128 +367,90 @@ def _bootstrap_modules(port):
             _STORE_OBJ = store
             _PORTAL_OBJ = portal
             _API_OBJ = api_obj
-            _PORTAL_HANDLER_CLS = handler_cls
-        LOG.info("门户功能模块已挂载到基座网关（模块数据目录 %s，基座端口 %s）", data_dir, base_port)
         _READY.set()
     except Exception as exc:
         import traceback
         _BOOT_ERROR = str(exc)
         LOG.error("功能模块初始化失败：%s\n%s", exc, traceback.format_exc())
+        sys.stderr.write("[modules] 初始化失败：%s\n" % exc)
+        sys.stderr.flush()
         _READY.clear()
 
 
-def _start_bootstrap_thread_once():
+def _start_bootstrap_once():
     global _BOOT_THREAD_STARTED
     with _STATE_LOCK:
         if _BOOT_THREAD_STARTED:
             return
         _BOOT_THREAD_STARTED = True
-    t = threading.Thread(target=_bootstrap_modules, args=(_BOUND_PORT,),
-                         name="wb-module-bootstrap", daemon=True)
-    t.start()
+    threading.Thread(target=_bootstrap_modules, name="wb-module-bootstrap", daemon=True).start()
 
 
-def _dispatch_portal_api(handler, method, head):
-    deadline = time.time() + 20
-    while time.time() < deadline and not _READY.is_set() and not _BOOT_ERROR:
-        _READY.wait(timeout=0.2)
-    if not _READY.is_set():
-        _send_module_json(handler, 503, {
-            "ok": False, "error": "modules_starting",
-            "message": "门户功能模块初始化失败：" + _BOOT_ERROR if _BOOT_ERROR else "门户功能模块正在启动，请稍后刷新重试",
-            "retry_after": 3,
-        })
-        return
-    cls = _PORTAL_HANDLER_CLS
-    ph = cls.__new__(cls)
-    ph.__dict__.update(handler.__dict__)
-    # 清除外层网关 Handler 可能残留的响应头缓冲区，保证模块 _send 从头构建自己的响应头
-    ph.__dict__.pop("_headers_buffer", None)
-    ph.wfile = handler.wfile
-    ph.close_connection = handler.close_connection
+def _note_port(server):
     try:
-        ph._dispatch(method, head=head)
-    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-        ph.close_connection = True
-    except Exception as exc:
-        LOG.warning("模块接口未捕获异常 %s %s：%s", method, handler.path, exc)
-        ph.close_connection = True
-    finally:
-        handler.close_connection = ph.close_connection
-        # 防止 POST 提前返回未读 body 导致下一 keep-alive 请求错位：非 GET 一律关连接。
-        if method in ("POST", "PUT", "PATCH", "DELETE"):
-            handler.close_connection = True
+        port = int(server.server_address[1])
+    except Exception:
+        return
+    global _BOUND_PORT
+    with _STATE_LOCK:
+        _BOUND_PORT = port
 
 
 def install_handler(base_handler_cls):
-    """包装基座 Handler：非模块路径全部走基座原生实现。"""
+    """包装基座 Handler：仅挂载 /module-assets/* 与 /api/admin/*，其余路径完全走基座。"""
     if os.environ.get("WB_GO_PARENT") == "1" or os.environ.get("WB_RESIDENT_WORKER") == "1":
-        # Go 托管 worker 进程内不挂载控制面模块，避免多进程重复打开同一模块 SQLite。
         return base_handler_cls
 
-    _start_bootstrap_thread_once()
+    _start_bootstrap_once()
 
     class ModuleGatewayHandler(base_handler_cls):
-        def _module_route(self, method, head=False):
+        def _handle_module(self):
             _note_port(self.server)
             path = urllib.parse.urlsplit(self.path or "").path
-
-            if path in ("/portal", "/portal/", "/portal/index.html"):
-                _serve_module_index(self)
+            method = self.command or "GET"
+            if path.startswith("/module-assets/") and method in ("GET", "HEAD"):
+                _serve_static(self, path)
                 return True
-            if path.startswith("/portal-assets/"):
-                _serve_module_asset(self, path)
-                return True
-            if path.startswith("/api/") and not path.startswith("/api/external"):
-                _dispatch_portal_api(self, method, head=head)
+            # 只接管模块管理 API 前缀；基座自身的 /api/external/* 等完全不受影响
+            if path.startswith("/api/admin/") or path == "/api/admin":
+                _dispatch_admin_api(self, "GET" if method == "HEAD" else method, path)
                 return True
             return False
 
         def do_GET(self):
-            if self._module_route("GET", head=False):
-                return
-            path = urllib.parse.urlsplit(self.path or "").path
-            if path in ("", "/", "/dashboard", "/ui"):
-                _serve_base_dashboard_with_entry(self, lambda: super(ModuleGatewayHandler, self).do_GET())
+            if self._handle_module():
                 return
             return super(ModuleGatewayHandler, self).do_GET()
 
         def do_HEAD(self):
-            if self._module_route("GET", head=True):
+            if self._handle_module():
                 return
-            fn = getattr(super(ModuleGatewayHandler, self), "do_HEAD", None)
-            if fn is not None:
-                return fn()
-            return super(ModuleGatewayHandler, self).do_GET()
+            return super(ModuleGatewayHandler, self).do_HEAD()
 
         def do_POST(self):
-            if self._module_route("POST", head=False):
+            if self._handle_module():
                 return
             return super(ModuleGatewayHandler, self).do_POST()
 
         def do_PATCH(self):
-            if self._module_route("PATCH", head=False):
+            if self._handle_module():
                 return
             return super(ModuleGatewayHandler, self).do_PATCH()
 
         def do_PUT(self):
-            if self._module_route("PUT", head=False):
+            if self._handle_module():
                 return
             return super(ModuleGatewayHandler, self).do_PUT()
 
         def do_DELETE(self):
-            if self._module_route("DELETE", head=False):
+            if self._handle_module():
                 return
             return super(ModuleGatewayHandler, self).do_DELETE()
 
         def do_OPTIONS(self):
-            if self._module_route("OPTIONS", head=False):
+            if self._handle_module():
                 return
-            fn = getattr(super(ModuleGatewayHandler, self), "do_OPTIONS", None)
-            if fn is not None:
-                return fn()
-            self.send_response(204)
-            self.end_headers()
+            return super(ModuleGatewayHandler, self).do_OPTIONS()
 
     ModuleGatewayHandler.__name__ = "Handler"
     ModuleGatewayHandler.__qualname__ = "Handler"

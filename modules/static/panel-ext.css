@@ -1,0 +1,31 @@
+/* 仅作用于集成进基座面板的模块页签 (.mod-page)，使用上游 dashboard.html 的 CSS 变量 */
+.mod-page .mod-label { font-size: 12px; color: var(--dim); margin-bottom: 6px; }
+.mod-page .mod-num { font-size: 26px; font-weight: 700; color: var(--fg); line-height: 1.2; }
+.mod-page .mod-sub { font-size: 11px; color: var(--dim); margin-top: 6px; }
+.mod-page .mod-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+.mod-page .mod-input {
+  background: var(--panel); color: var(--fg); border: 1px solid var(--line);
+  border-radius: 7px; padding: 6px 10px; font-size: 13px; font-family: inherit;
+  min-height: 34px; box-sizing: border-box;
+}
+.mod-page .mod-input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-color: var(--accent); }
+.mod-page .mod-input-w { min-width: 180px; }
+.mod-page .mod-input-lg { min-width: 240px; flex: 1; }
+.mod-page .mod-table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.mod-page .mod-table-wrap table { margin: 0; }
+.mod-page .mod-table-wrap td { vertical-align: middle; padding: 10px 12px; }
+.mod-page .mod-card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.mod-page .mod-form-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mod-page .mod-result {
+  background: var(--panel2); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-family: ui-monospace, monospace;
+  font-size: 12px; white-space: pre-wrap; word-break: break-all; color: var(--fg);
+}
+.mod-page .mod-muted { color: var(--dim); font-size: 12px; }
+.mod-page .mod-sec-title { font-size: 14px; font-weight: 600; margin: 18px 0 10px; color: var(--fg); }
+.mod-page .mod-mt { margin-top: 14px; }
+.mod-page .mod-code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.mod-page pre.mod-pre {
+  background: var(--panel2); color: var(--fg); border: 1px solid var(--line); border-radius: 8px;
+  padding: 10px 12px; font-size: 11px; overflow-x: auto; max-height: 320px; white-space: pre-wrap; word-break: break-all;
+}

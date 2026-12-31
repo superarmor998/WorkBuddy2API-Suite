@@ -331,6 +331,10 @@ class Api(object):
         return 200, body, [("Set-Cookie", self._cookie(token, ctx))]
 
     def _step_up(self, ctx, action):
+        # 仅由后端模块桥接在通过上游网关原生 _panel_ok() 后注入的内部标记。
+        # 上游面板会话本身即管理员凭据，与基座面板改配置一样直接放行。
+        if ctx.get("panel_authenticated"):
+            return
         payload = ctx["payload"] or {}
         query = ctx.get("query") or {}
         headers = ctx.get("headers") or {}
@@ -556,8 +560,8 @@ class Api(object):
         # 无论订单是否存在都统一 303 回首页，避免通过同步回跳接口枚举订单号。
         if (len(order_no) <= 64 and re.fullmatch(r"[A-Za-z0-9_-]+", order_no)
                 and self.portal.store.order_by_no(order_no) is not None):
-            return 303, b"", [("Location", "/portal?payment-return=" + order_no)]
-        return 303, b"", [("Location", "/portal#/billing")]
+            return 303, b"", [("Location", "/?payment-return=" + order_no)]
+        return 303, b"", [("Location", "/?tab=modPlans")]
 
     @route("POST", r"/api/payment/plan-change")
     def payment_plan_change(self, ctx):
@@ -1224,6 +1228,38 @@ class Api(object):
         data = self.portal.admin_payment_plan_change(
             ctx["user"], ctx["payload"] or {}, int(user_id), ctx["ip"])
         return 200, {"ok": True, "data": data}
+
+    @route("POST", r"/api/admin/users/create", auth="admin")
+    def admin_create_user(self, ctx):
+        p = ctx["payload"] or {}
+        email = security.normalize_email(p.get("email"))
+        if not email:
+            raise PortalError("邮箱格式不正确", code="bad_email")
+        password = str(p.get("password") or "")
+        problem = security.password_problem(password, email, 8)
+        if problem:
+            raise PortalError("密码强度不足：%s" % problem, code="weak_password")
+        plan = str(p.get("plan") or "free").strip().lower()
+        if plan not in ("free", "plus", "pro", "ultra"):
+            plan = "free"
+        try:
+            uid = self.portal.store.create_user(
+                email=email, password_hash=security.hash_password(password),
+                role="user", quota=0, ip=str(ctx.get("ip") or ""), verified=True, plan=plan)
+        except Exception as exc:
+            raise PortalError("创建用户失败（邮箱可能已被使用）：%s" % exc,
+                              status=409, code="user_exists")
+        user = self.portal.store.user_by_id(uid)
+        provisioned = False
+        try:
+            self.portal.create_api_key(user, "主 Key", "admin-create-%d" % int(time.time()))
+            provisioned = True
+        except Exception:
+            pass
+        self.portal.store.audit(ctx["user"]["id"], ctx["user"].get("email") or "",
+                                "admin_create_user", target=email, ip=str(ctx.get("ip") or ""))
+        return 200, {"ok": True, "data": {
+            "user_id": uid, "email": email, "plan": plan, "key_provisioned": provisioned}}
 
     @route("GET", r"/api/admin/users", auth="admin")
     def admin_users(self, ctx):

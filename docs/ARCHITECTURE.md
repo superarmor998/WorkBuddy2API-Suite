@@ -1,72 +1,72 @@
-# 架构设计（ARCHITECTURE）· 基座 + 模块
+# 架构设计（ARCHITECTURE）· 上游基座内原生集成
 
-本项目的核心关系：**上游 WorkBuddy2API-Hub 网关是基座；用户的门户功能作为扩展模块挂载到基座上。**
-不是门户包裹网关，不是两个项目分开部署，也不是 iframe 拼两个界面当主流程。
+## 1. 一句话定位
 
-## 1. 基座保留什么（100% 上游形态）
+以 `workbuddy2api-hub` 网关为基座，把门户功能模块**直接写进上游原生的 `dashboard.html` 页面结构和管理 API 里**，成为一个新项目——同一个进程、同一个 8788 端口、同一个紫色原生面板、同一次面板登录。
 
-| 基座要素 | 来源 | 本仓库位置 |
-|---|---|---|
-| 启动链 | 上游原生：容器内 `docker-entrypoint.sh` → `wb_upgrade.py` → `wb_proxy.py`（默认 Python 引擎） | 根目录 `docker-entrypoint.sh`、`backend/wb_upgrade.py`、`backend/wb_proxy.py` 均未改启动方式 |
-| 本地启动脚本 | 上游原生 `start-wb-proxy.bat` / `start-wb-proxy.sh` / 一键启动脚本 | 根目录原文件名原样可用（自动加载模块挂钩） |
-| 监听端口 | 基座网关自己的端口，默认 **8788** | 唯一监听 HTTP 端口，没有第二个服务端口 |
-| 原生首页 | 上游原生 `frontend/dashboard.html`（`WorkBuddy gateway console`） | 磁盘文件未改；HTTP 响应里只追加一个右下角链接按钮 |
-| 数据面 `/v1/*` | 基座原生 `ChatRoutes` / `ResponsesRoutes` / `MessagesRoutes` 等处理 | 模块**完全不拦截 `/v1`**，流量直达基座原生数据面 |
-| uTLS 指纹桥与代理槽 | 上游原生 `wb-tls-bridge`、账号池与调度器 | 上游 Dockerfile 原样编译打包 |
-| 账号与用量持久化 | 基座原生 `./accounts` 与 `./usage` | 与上游原版目录完全一致 |
+## 2. 组成关系
 
-## 2. 模块往基座上加什么（只做增量）
+```
+上游基座 workbuddy2api-hub（未改变启动链与进程模型）
+  ├─ docker-entrypoint.sh → wb_upgrade.py → wb_proxy.py（默认 Python 引擎，监听 8788）
+  ├─ GatewayServer((host, port), Handler)
+  │     Handler = ModuleGatewayHandler（继承上游原生 Handler，只重写 7 个 do_* 方法）
+  │       ├─ 路径 /module-assets/panel-ext.js 或 .css → 返回模块前端脚本与样式
+  │       ├─ 路径 /api/admin/*                       → 模块后端分发（见第 4 节）
+  │       └─ 其余所有路径（含 `/` 首页、`/v1/*`、`/settings`、`/accounts`、`/panel/*`、`/health`）
+  │                                                   → super().do_*() 原封不动走基座原生逻辑
+  │
+  ├─ 模块后台初始化线程（模块进程内，后台 daemon 线程）
+  │     等基座 /health 200 → 建模块独立 SQLite（portal-data/portal.db）→ 组装 Portal
+  │     → 先创建 wbportal.api.Api（安装 BackupManager 门禁）→ bootstrap() + start_background()
+  │     → 通过 GatewayClient 连基座回环（127.0.0.1:8788）同步用户 Key、模型目录、拉取用量
+  │
+  └─ 上游原版 frontend/dashboard.html（源码级加了 3 处引用，其余不动）
+        ├─ 侧栏新增「用户与运营」分组（4 个原生 .next-nav-item 按钮）
+        ├─ <link href="/module-assets/panel-ext.css">
+        └─ <script src="/module-assets/panel-ext.js">
+              在上游页面容器（.main-page 列表）内动态创建 4 个 section.main-page.mod-page
+              包裹 nextGo / switchMainTab 接管 modUsers / modModels / modPlans / modOps 四个页签
+```
 
-新增代码集中在 `modules/`：
-- `modules/wbportal/`：用户门户模块包（用户注册登录、邮箱 OTP、TOTP、自助 `sk-wb-` Key、模型广场、用量、套餐与充值、兑换码、邀请、公告、运营后台等 36 个模块 + 前端 `web/`）。
-- `modules/bridge.py`：模块挂载桥，只有约 400 行纯标准库代码。
+## 3. 前端页签如何与上游 `dashboard.html` 原生协同
 
-`backend/wb_proxy.py` 末尾只有一个可选挂钩 `_install_optional_modules()`：
-- 查找同级或上级目录下的 `modules/bridge.py`，不存在（纯上游代码）时直接返回；
-- 若设 `WB_SUITE_SKIP_MODULES=1`，或在 Go 托管 worker 内（`WB_GO_PARENT=1` / `WB_RESIDENT_WORKER=1`），跳过挂载；
-- 否则调用 `modules.bridge.install_handler(Handler)` 替换模块全局 `Handler`。
+上游原生页签机制事实（从上游 `dashboard.html` 源码核实）：
+- 原生导航按钮是 `.next-nav-item[data-next-tab]`，点击调用 `nextGo(tab)`；`nextGo` 内部调用 `switchMainTab(tab)` 与 `nextSyncChrome(tab)`。
+- `switchMainTab` 只对一个**硬编码的 11 项 `tabs` 数组**切换 `.active`，并把 URL 参数设为 `?tab=<tab>`。
+- 页头标题 `#nextPageTitle` / 描述 `#nextPageDesc` 由 `nextSyncChrome` 从内部 `NEXT_META` 对象读取。
 
-## 3. 同端口路由分配（挂在上游 `Handler` 子类上）
+因此 `panel-ext.js` 采用非侵入包裹（monkey-patch 全局函数，不改上游磁盘 JS）：
+1. **包装 `window.nextGo` 和 `window.switchMainTab`**：命中 4 个模块 tab 时走 `modOpen(tab)`；命中任何上游原生 tab 时先隐藏 `.mod-page` 再调用原函数，上游行为零差异。
+2. **`modOpen(tab)` 做四件事**：
+   - 把所有 `.main-page` 移除 `active`，把目标 `section.mod-page` 设为 `active`（CSS 规则 `.main-page.active{display:block}` 直接生效）；
+   - 按上游原生规则设置 `[data-next-tab]` 按钮的 `active` 与 `aria-current`；
+   - 写 `#nextPageTitle` / `#nextPageDesc` 并同步 URL `?tab=mod...`（用 `history.replaceState`）；
+   - 调用对应异步渲染函数填充容器 HTML，样式只用上游 `.card`、`.cards`、`table`、`.badge.ok/.off/.warn/.bad/.s`、`button` / `button.sec` / `button.mini` 类。
+3. **守护轮询**：上游内部定时器偶尔调用 `nextSyncChrome('overview')` 把页头改回「总览」，`panel-ext.js` 每 1.5 秒只在模块页签处于激活态时校正一次页头与按钮高亮（只在文本/类不一致时写 DOM，不触发重排抖动）。
+4. **书签直达**：支持打开 `/?tab=modUsers` 直接落到「用户管理」页签（面板解锁后自动切换一次）。
 
-`modules/bridge.py` 的 `ModuleGatewayHandler` 继承基座原生 `wb_proxy.Handler`：
+## 4. 后端桥接为何直接 Python 调用而不是 HTTP 转发
 
-| 请求路径 | 路由去向 | 说明 |
-|---|---|---|
-| `/`、`/dashboard`、`/ui`（GET） | 基座原生 `do_GET` + 注入入口按钮 | 强制 `Accept-Encoding: identity` 拿到未压缩 HTML，在 `</body>` 前插入 `<a href="/portal">用户门户 / 运营模块 →</a>`，重写 `Content-Length`，以 `Connection: close` 返回 |
-| `/panel/*`、`/settings*`、`/accounts*`、`/usage/*`、`/health`、`/realm`、`/v1/*` 等其它一切路径 | **基座原生 Handler（`super()`）** | 原样走基座鉴权与业务逻辑 |
-| `/portal`、`/portal/` | 模块页面 `web/index.html` | 返回前把 `/app.css`、`/app.js`、`/gateway-admin.js`、`/favicon.svg` 引用改写到 `/portal-assets/` 前缀下 |
-| `/portal-assets/*` | 模块静态文件 | 只允许模块 `wbportal/web` 目录内真实文件（realpath 防目录穿越） |
-| `/api/*`（**排除** `/api/external*`） | **模块 API（`wbportal.api.Handler`）** | 上游网关自身只使用 `/api/external/keys` 和 `/api/external/call-records` 两个 `/api` 路径，显式留给基座 |
+早期尝试过让模块起一个独立 `http.server` 或共享 socket 用浅实例 Handler，会出现长连接帧错位、`BackupManager` 门禁接管中途换连接等问题。当前设计直接从根上消除：
 
-由此实现零路由冲突：
-- 基座健康检查是 `/health`，模块健康检查是 `/api/health`；
-- 基座用量接口是 `/usage/recent`，模块用量接口是 `/api/usage`；
-- 基座推理入口是 `/v1/*`，模块页面和 JSON API 在 `/portal` 与 `/api/*`。
+- 模块后端只暴露 `/api/admin/*` 前缀（基座不使用此前缀，天然无冲突）。
+- 收到请求后：
+  1. 调基座原生的 `self._panel_ok()` 校验 `X-Panel-Token`（基座自己维护的面板会话，不通过返回 401）；
+  2. 一次性 `rfile.read(Content-Length)` 读完整请求体并 `json.loads`（socket 上不残留请求字节）；
+  3. 在 `wbportal.api.ROUTES` 中匹配路径，**只放行 `auth == "admin"` 的路由**；
+  4. 在进程内构造 `ctx`（`user` 为模块初始化创建的 admin 用户，`panel_authenticated=True` 内部标记），直接调用 `getattr(api_obj, handler_name)(ctx, **groups)`；
+  5. 拿到 `(status, payload)` 后用 `_send_json` 通过 `self.wfile` 写一次标准 HTTP 响应。
 
-## 4. 模块如何复用基座 HTTP socket
+没有任何二次 HTTP 转发参与模块接口，也没有共享 `wfile` 浅实例，响应字节由外层标准 `BaseHTTPRequestHandler` 一次写完，天然支持 keep-alive。
 
-- `ModuleGatewayHandler` 本身就是 `GatewayServer` 正常实例化的连接处理器（完整的 `__init__` 和 `handle_one_request`），所以网关分支调用 `super().do_*()` 与上游完全一致。
-- 进入模块 API 分支时，创建一个 `wbportal.api.Handler` 子类的浅实例 `ph`（不重新执行 `BaseHTTPRequestHandler.__init__`），共享当前连接的 `rfile` / `wfile` / `headers` / `client_address` 等属性。
-- **两条必须遵守的隔离规则**（都是实测踩坑后写死的）：
-  1. `ph.__dict__.pop("_headers_buffer", None)`：绝不能把外层连接残留的响应头缓冲带给模块 `_send`，否则并发下会把两份响应头拼进同一帧。
-  2. `POST/PUT/PATCH/DELETE` 响应后强制 `close_connection = True`：门户接口提前返回时若未消费完 body，关连接可杜绝残留字节污染下一轮 keep-alive 解析（GET 已验证 Content-Length 帧严格对齐）。
+### 鉴权与权限口径
 
-## 5. 模块初始化与 Key / 用量闭环
+- 基座面板管理员已经通过了网关管理员密码登录（拿到 `X-Panel-Token`），在模块层被视为模块超级管理员（与上游原生面板「登录一次面板即可改网关配置」的安全模型一致）。
+- 模块业务中原本要求邮箱二次验证码（`_step_up`）的管理员操作，在 `_step_up` 顶部检查 `ctx.get("panel_authenticated")`：该标记仅由 `bridge.py` 在 `_panel_ok()` 通过后设置，**HTTP 客户端无法通过请求头或 JSON body 注入**。
 
-模块后台初始化线程（`name=wb-module-bootstrap`）：
-1. 探测基座 `/health`（每请求记录的真实绑定端口 `_BOUND_PORT`），直到基座 200（最多等 90s）。
-2. 生成模块 `portal.config.json`（落在模块数据目录 `portal-data/` 或容器 `/app/modules-data`，0600，**不含明文密码**），组装 `Store` / `Mailer` / `GatewayClient` / `Portal`。
-3. **先创建 `wbportal.api.Api`**（其内部 `BackupManager` 会安装 `Store` 备份门禁），**再执行 `portal.bootstrap()` 和 `portal.start_background()`**。
-   - 顺序反了会导致 `_loop` 已打开的 SQLite 连接在备份门禁生效时按代次失效被关闭，事务提交报 `Cannot operate on a closed database`（本地与 CI 冒烟均已加入防回归断言）。
+## 5. 业务数据闭环
 
-运行期协作：
-- **Key 下发**：模块为用户生成 `sk-wb-` Key，通过 `GatewayClient` 调基座回环 `http://127.0.0.1:<基座端口>/settings/save`（带 `deleted_api_key_ids: []` upsert）写进基座 `api_keys`。
-- **模型调用**：用户拿这把 Key 直接请求 `http://<host>:<基座端口>/v1/*`——**基座原生数据面直接鉴权、限并发、执行推理**，不经过模块代理，没有额外一跳性能损耗。
-- **用量回流**：模块配置 `usage.source="http"`，后台按 `usage.poll_seconds`（默认 60s）通过基座 `/usage/recent`（带服务 Key + 面板令牌双认证）拉取各用户 Key 的调用记录入账。因此门户「用量洞察 / 总览」按近一分钟批量更新，而基座原生「用量」页是实时的。
-- **模型目录**：模块 `sync_models` 从基座 `/v1/models`（服务 Key）结合 `/agents/model-selection` 同步，可在模块「模型管理」中配置档位与上下架。
-
-## 6. 面板口令说明
-
-基座拥有网关面板口令（存于 `accounts/settings.json`）。模块 `GatewayClient` 需要面板口令登录基座 `/panel/login` 以调用 `/settings` 等接口：
-- 基座默认面板口令是上游的 `admin`，模块默认使用 `admin` 连接，开箱即用；
-- 若你在基座原生面板里修改了面板口令，同步在 `.env`（或本地启动环境）把 `WB_PANEL_PASSWORD` 设为相同值并重启容器即可。
+- **用户与 Key**：在「用户管理」页新建用户或重置密码，模块写入自己的 SQLite `portal.db`，同时调用基座 `/settings/save`（`deleted_api_key_ids` 始终为数组，upsert 不冲掉其它 Key）把用户的 `sk-wb-` Key 同步到基座 `api_keys`。用户直接用 `http://<基座地址>:8788/v1` + `sk-wb-` Key 调用基座原生推理。
+- **模型目录**：模块「模型广场」从基座 `/v1/models`（服务 Key）与 `/agents/model-selection` 同步；管理员在集成页里改档位/上下架会写入门户模型表；「从基座重新同步」调用 `sync_models(force=True)` + `sync_quotas`。
+- **用量归集**：模块 `usage.source="http"` 定期从基座 `/usage/recent` 拉取各 Key 调用记录累计积分；也可在「运营后台」页点「立即同步用量」触发即时拉取。
