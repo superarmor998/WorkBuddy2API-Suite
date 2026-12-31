@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 import wbportal.auth_otp as auth_otp
+import wbportal.gw_bridge as gw_bridge
 import wbportal.security as security
 from wbportal.backup import BackupManager
 from wbportal.gateway import GatewayError
@@ -1349,6 +1350,41 @@ class Api(object):
     @route("GET", r"/api/admin/gateways", auth="admin")
     def admin_gateways(self, ctx):
         return 200, {"ok": True, "data": self.portal.admin_gateways()}
+
+    @route("GET", r"/api/admin/gateway/overview", auth="admin")
+    def admin_gw_overview(self, ctx):
+        return 200, {"ok": True, "data": gw_bridge.overview(self.portal, ctx)}
+
+    @route("GET", r"/api/admin/gateway/accounts", auth="admin")
+    def admin_gw_accounts(self, ctx):
+        provider = str((ctx.get("query") or {}).get("provider", ["workbuddy"])[0] or "workbuddy")
+        return 200, {"ok": True, "data": gw_bridge.list_accounts(self.portal, ctx, provider)}
+
+    @route("POST", r"/api/admin/gateway/realm", auth="admin")
+    def admin_gw_realm(self, ctx):
+        return 200, {"ok": True, "data": gw_bridge.switch_realm(self.portal, ctx, ctx["payload"])}
+
+    @route("POST", r"/api/admin/gateway/accounts/action", auth="admin")
+    def admin_gw_account_action(self, ctx):
+        return 200, {"ok": True, "data": gw_bridge.account_action(self.portal, ctx, ctx["payload"])}
+
+    @route("GET", r"/api/admin/gateway/model-selection", auth="admin")
+    def admin_gw_model_selection(self, ctx):
+        return 200, {"ok": True, "data": gw_bridge.model_selection(self.portal, ctx)}
+
+    @route("POST", r"/api/admin/gateway/model-selection", auth="admin")
+    def admin_gw_model_selection_save(self, ctx):
+        data = gw_bridge.save_model_selection(self.portal, ctx, ctx["payload"])
+        return 200, {"ok": True, "data": data}
+
+    @route("GET", r"/api/admin/gateway/settings", auth="admin")
+    def admin_gw_settings(self, ctx):
+        return 200, {"ok": True, "data": gw_bridge.settings_view(self.portal, ctx)}
+
+    @route("POST", r"/api/admin/gateway/settings", auth="admin")
+    def admin_gw_settings_save(self, ctx):
+        data = gw_bridge.save_settings(self.portal, ctx, ctx["payload"])
+        return 200, {"ok": True, "data": data}
 
     @route("GET", r"/api/admin/gateways/unmanaged-keys", auth="admin")
     def admin_unmanaged_keys(self, ctx):

@@ -6,7 +6,7 @@ English | [简体中文](README.md)
 
 - **One process**: `python run.py` (PID 1 in Docker). The gateway runtime is initialized inside the same Python process via `EmbeddedGatewayRuntime` (`backend/wb_embedded.py`), binding **no** separate socket and spawning **no** gateway child process.
 - **One listening port**: a single `ThreadingHTTPServer` on port `8090` serves the portal SPA, portal `/api/*`, user model calls on `/v1/*` (portal self-metering proxy), and the native gateway panel routes (`/dashboard`, `/settings`, `/accounts`, `/panel/login`, `/health`, etc.).
-- **One web UI**: the portal is the main shell, with an embedded native gateway console at **运营后台 → 网关控制台** (`/#/admin/gw-console`, same-origin iframe of `/dashboard`) for account import and native gateway management.
+- **One native web UI (no iframe)**: the portal's **运营后台 → 网关控制台** section provides four native pages in the same portal theme (Gateway Overview, Account Pool, Model Selection & Auto-Sync, Gateway Settings), calling backend bridge endpoints `/api/admin/gateway/*` server-to-server so panel tokens never reach the browser.
 - **One deployment**: only `Dockerfile` and `docker-compose.yml` exist at the repository root — one service `app`, one published port `8090`, one host data directory `./runtime`.
 
 ## Quick Start

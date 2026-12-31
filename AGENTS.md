@@ -11,8 +11,9 @@
   `UnifiedHandler._dispatch` 按路由与请求头把请求交给门户 `Handler` 或网关 `wb_proxy.Handler`。
 - **只有一套部署文件**：根目录只有 `Dockerfile` 和 `docker-compose.yml`（只有一个服务、一个映射端口 8090）。
   不要恢复 `docker-compose.split.yml`、`Dockerfile.portal`、`Dockerfile.gateway` 等分离部署文件。
-- **UI 只有一套外壳**：网关原生面板内嵌在门户「运营后台 → 网关控制台」中（`/dashboard` 同源 iframe），
-  也可直接在同端口访问 `/dashboard`。内嵌页样式必须用 `app.css` 类名（门户 CSP 禁内联 `style=""`）。
+- **UI 只有一套外壳、不用 iframe**：「运营后台 → 网关控制台」的 4 个管理页由前端原生 DOM 渲染，
+  通过后端桥接 `portal/wbportal/gw_bridge.py`（`/api/admin/gateway/*`）调用内嵌网关，网关面板令牌绝不传给浏览器。
+  页面样式一律用 `app.css` 类名（门户 CSP 禁内联 `style=""`）。
 
 ## 目录边界
 

@@ -221,6 +221,33 @@ def main():
                                    timeout=60)
             check(st == 401, "伪造跳转头+错误 Key 仍走门户鉴权并返回 401")
 
+            # 原生运营后台桥接接口与「网关勾选 → 门户模型」联动（同一套绿色界面后端）
+            st, ov, _, _ = http_req(port, "GET", "/api/admin/gateway/overview", headers=auth)
+            check(st == 200 and (ov.get("data") or {}).get("health") is not None,
+                  "运营后台 /api/admin/gateway/overview 原生桥接成功（无需面板令牌到前端）")
+
+            st, sel, _, _ = http_req(port, "GET", "/api/admin/gateway/model-selection", headers=auth)
+            catalog = ((sel or {}).get("data") or {}).get("catalog") or []
+            check(st == 200 and catalog, "网关模型候选目录桥接返回 %d 个模型" % len(catalog))
+
+            three = [m["id"] for m in catalog[:3]]
+            st, saved, _, _ = http_req(port, "POST", "/api/admin/gateway/model-selection",
+                                       {"models": three}, headers=auth, timeout=60)
+            pdata = (saved or {}).get("data") or {}
+            check(st == 200 and pdata.get("selected_models") == three
+                  and pdata.get("portal_sync") is not None,
+                  "网关勾选保存后自动触发门户模型同步")
+
+            st, pm, _, _ = http_req(port, "GET", "/api/admin/models", headers=auth)
+            pmodels = ((pm or {}).get("data") or {}).get("models") or []
+            avail_ids = {str(m.get("id")) for m in pmodels if m.get("available", True)}
+            check(st == 200 and all(m in avail_ids for m in three),
+                  "门户模型管理中三个勾选模型已同步生效")
+
+            # 还原不限制，避免影响后续环境
+            http_req(port, "POST", "/api/admin/gateway/model-selection",
+                     {"models": []}, headers=auth, timeout=60)
+
         finally:
             if proc.poll() is None:
                 try:

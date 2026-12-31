@@ -18,7 +18,7 @@
 
 - **单进程**：网关运行时在同一个 Python 进程内初始化（账号池、调度器、模型路由、上游转发全部内嵌运行），**不开第二个 HTTP 端口、不启第二个服务进程**。
 - **单端口**：唯一一个 `ThreadingHTTPServer` 监听 `8090`。Web 页面、门户 API、`/v1` 模型调用、网关原生管理路由全走这一个端口。
-- **一套界面**：主界面就是 `WorkBuddy2API-Suite` 门户；在门户「**运营后台 → 网关控制台**」里直接内嵌了网关原生控制台（账号导入、模型目录、原生统计都在同一页完成），也可直接访问同端口的 `/dashboard`。
+- **一套原生界面**：整个站点只有同一套绿色原生 UI，**不用 iframe、不嵌入第二套皮肤**。门户「**运营后台 → 网关控制台**」下直接内置了四个原生管理页：**网关概览**（切出口/看状态）、**模型账号池**（启停/测试/权重/删除直连内嵌网关）、**模型勾选与同步**（勾选网关模型，保存后自动同步到门户模型广场）、**网关参数**（常用开关直写网关）。
 - **一套部署**：仓库根目录只有 **`Dockerfile`** 和 **`docker-compose.yml`** 两个部署文件，只有一个 `app` 服务，只映射一个端口 `8090`，宿主机只有一个 `./runtime` 数据目录。
 
 ![WorkBuddy2API-Suite 首页](assets/01-home.png)
@@ -183,8 +183,9 @@ python run.py --check     # 只检查配置与目录，不启动
 
 1. **启动服务**：`docker compose up -d --build`（或本地 `python run.py`）。
 2. **进入主界面并登录管理员**：`http://<服务器>:8090`，从 outbox 或 SMTP 邮件拿验证码登录。
-3. **进入「运营后台 → 网关控制台」导入模型账号**：左栏点击「网关控制台」，页面内就是网关原生控制台；输入上面的网关面板口令，在「账号」页登录/导入你自己的 WorkBuddy 账号，确认账号池有可用账号（状态正常、模型目录有货）。
-4. **确认模型已上架**：回门户「运营后台 → 模型管理」查看同步到的模型（一体化默认新模型可见，可在管理页按档位调整）。「模型广场」即可看到模型 ID。
+3. **配置模型账号池**：左栏进「运营后台 → 网关控制台 → 模型账号池」，这里直接显示内嵌网关的实时账号，可启停、测试、调权重（不需要面板口令）。
+   - **第一次用 OAuth 网页登录导入新账号**：打开同一端口的 `http://<服务器>:8090/dashboard`（原生页首次 OAuth 流程入口），用网关面板口令（`runtime/secrets/panel_password` 或 `.env` 里的 `SUITE_PANEL_PASSWORD`）进入后完成账号登录导入；导完后回「模型账号池」即可全程在 Suite 原生页管理。
+4. **勾选模型并自动上架**：进入「网关控制台 → 模型勾选与同步」，勾选要让用户看到的模型，点「**保存勾选并同步到模型广场**」——程序会同时写入网关模型限制和门户模型目录，用户侧「模型广场」立即更新，无需再手工跑同步。
 5. **开通用户 Key 并调用模型**：在「账户中心」或注册普通用户拿到 `sk-wb-` Key；客户端配置：
    - **Base URL**：`http://<服务器>:8090/v1`（门户「接入指南」页自动展示正确地址和 Python/curl/Node 示例）
    - **API Key**：`sk-wb-...`
@@ -194,7 +195,7 @@ python run.py --check     # 只检查配置与目录，不启动
 
 ## 🖥️ 界面预览
 
-以下 13 张截图全部来自本项目在 `127.0.0.1` 上的 Docker 实测部署
+以下 15 张截图全部来自本项目在 `127.0.0.1` 上的 Docker 实测部署
 （容器 `wb-suite`，`docker top` 实测只有 1 个 Python 进程，只发布 `18091->8090` 一个端口），无 mock。
 截图时上游测试机原有账号令牌处于未就绪状态，模型广场展示网关目录模型；推理可用性以你导入的有效账号为准。
 
@@ -234,17 +235,25 @@ python run.py --check     # 只检查配置与目录，不启动
 |---|---|
 | ![运营概览](assets/10-admin-overview.png) | ![模型管理](assets/11-admin-models.png) |
 
-### 8. 同一套界面内嵌的「网关控制台」（核心特性）
+### 8. 原生一体化「网关控制台」（无 iframe，同一套界面）
 
-门户「运营后台 → 网关控制台」直接把上游网关原生控制台内嵌在同一页面里：外层是 Suite 门户导航，内层是完整原生 `gateway console`（总览、账号导入、接入、模型目录、设置等全部可用）——**同一个进程、同一个端口、同一个网站**。
+门户「运营后台 → 网关控制台」由 4 个原生页面组成，外观与交互和门户完全同一套设计，前端只调用同源的 `/api/admin/gateway/*`（需要门户 admin 会话 + CSRF），由后端桥接进程内网关管理接口，网关面板令牌只留在后端、绝不传给浏览器。
 
-![内嵌网关控制台](assets/12-admin-gateway-console.png)
+**网关概览**（内嵌网关状态、账号就绪数、一键切换默认出口）：
 
-### 9. 同端口的网关原生面板直达页（`/dashboard`）
+![网关概览](assets/12-admin-gateway-overview.png)
 
-访问 `http://<host>:8090/dashboard`（不另开 8788 端口）原生网关控制台也能独立全屏工作：
+**模型勾选与同步**（勾选网关可提供的模型，保存后自动写网关并触发门户模型同步）：
 
-![原生面板同端口](assets/13-native-dashboard-same-port.png)
+![模型勾选与同步](assets/13-admin-gateway-selection.png)
+
+**模型账号池**（直接操作内嵌网关账号池的启停、连通测试、权重与删除）：
+
+![模型账号池](assets/14-admin-gateway-accounts.png)
+
+**网关参数**（可用性过滤、池隔离、协议入口与故障回退开关直写网关）：
+
+![网关参数](assets/15-admin-gateway-settings.png)
 
 ---
 
@@ -289,19 +298,19 @@ python run.py --check     # 只检查配置与目录，不启动
 │  └─ tests/
 │     ├─ test_config.py           # 单端口配置与校验单测
 │     ├─ test_bootstrap.py        # 单端口配置生成与秘密不落盘单测
-│     └─ smoke_fusion.py          # 子进程跑 run.py 的单进程端到端测试（15 项断言）
+│     └─ smoke_fusion.py          # 子进程跑 run.py 的单进程端到端测试（20 项断言）
 ├─ backend/                       # 网关 Python 运行时
 │  ├─ wb_embedded.py              # ★ 新增：进程内网关运行时加载器（不开 socket、不启子进程）
 │  ├─ wb_proxy.py                 # 上游网关主模块（含 wb_proxy.Handler 与运行时 bootstrap）
 │  └─ wb_*.py                     # 上游网关其余模块（含集成补丁 wb_management_settings / wb_management_http）
 ├─ frontend/                      # 上游网关原生面板 dashboard.html 与 web/
 ├─ portal/
-│  └─ wbportal/                   # 门户包（36 个 .py 模块）
+│  └─ wbportal/                   # 门户包（含 api.py / service.py 与原生后台桥接 gw_bridge.py）
 │     └── web/                    # 门户前端（app.js 新增内嵌「网关控制台」页）
 ├─ gateway/                       # 上游 Go 源码（仅作上游参考保留，不参与一体化运行时与镜像构建）
 ├─ tools/wb-tls-bridge/           # 上游 uTLS 桥源码与第三方许可证文本
 ├─ tests/                         # 上游完整测试套件（531 个测试文件）
-├─ assets/                        # README 的 13 张实测截图
+├─ assets/                        # README 的 15 张实测截图
 ├─ docs/
 │  ├─ ARCHITECTURE.md             # 单进程路由与 Handler 隔离原理
 │  ├─ CONFIGURATION.md            # 配置全参考
@@ -327,7 +336,7 @@ python run.py --check     # 只检查配置与目录，不启动
 | 5 | 门户 realm 白名单缺上游支持的 `raccoon` | `config.py`、`gateway_admin.py` 加入 `raccoon` |
 | 6 | 网关未保存勾选模型时门户把目录过滤成 0 个 | 门户 `_sync_models` 只在勾选非空时过滤 |
 | 7 | 系统代理开启且未配内网绕过时，门户 `urllib` 把 `127.0.0.1` 管理请求发给代理导致 502 | 门户 `_raw` 对回环/私网强制 `ProxyHandler({})` 直连 |
-| 8 | 同端口融合下：外部 `/v1` 代理回源可能递归回门户、原生面板 `/v1/models` 因面板令牌被剥离而 401、内联 iframe 样式被 CSP 拦截 | 随机跳转令牌区分内外部回源（防递归且不可伪造）；`X-Panel-Token` 请求直达网关；iframe 用 CSS 类（遵守 `style-src 'self'`） |
+| 8 | 同端口融合下：外部 `/v1` 代理回源可能递归回门户、原生面板 `/v1/models` 因面板令牌被剥离而 401 | 随机跳转令牌区分内外部回源（防递归且不可伪造）；`X-Panel-Token` 请求直达网关；原生管理页由 `/api/admin/gateway/*` 后端桥接 |
 
 全部改动文件与原因明细见 [UPSTREAM_BASE.md](UPSTREAM_BASE.md)。
 
@@ -366,7 +375,7 @@ python tests/run_all.py accounts --jobs 4
 本版本实测结果：
 
 - 融合单测：**4 passed, 0 failed**。
-- 单进程冒烟：**15 项断言全部 PASS**，关键证据：
+- 单进程冒烟：**20 项断言全部 PASS**，关键证据：
   - 独立子进程 `run.py` 只监听一个端口，网关 `/health`、`/dashboard`、`/settings`、`/accounts` 与门户 `/api/*` 同端口同时 200；
   - 原生面板带 `X-Panel-Token` 调 `/v1/models` 直达网关返回 200；
   - 用户 `sk-wb-` Key 经同端口自计量代理访问 `/v1/models` 返回 200 无递归；

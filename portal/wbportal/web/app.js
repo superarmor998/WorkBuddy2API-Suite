@@ -526,7 +526,11 @@ function route() {
 
 const ADMIN_NAV = [
   { id: 'overview', label: '运营概览', icon: 'gauge' },
-  { id: 'gw-console', label: '网关控制台', icon: 'server' },
+  { id: 'gw-console', label: '网关控制台', icon: 'server', children: [
+    { id: 'overview', label: '网关概览' },
+    { id: 'accounts', label: '模型账号池' },
+    { id: 'selection', label: '模型勾选与同步' },
+    { id: 'settings', label: '网关参数' }] },
   { id: 'users', label: '用户管理', icon: 'users', children: [
     { id: 'list', label: '用户列表' }, { id: 'plans', label: '套餐与额度' },
     { id: 'redeem-codes', label: '兑换码' }] },
@@ -2963,7 +2967,7 @@ async function viewAdmin(segments) {
   const crumbs = chain.length ? chain.map(item => item.label).join(' / ') : '运营后台';
   const body = await (section === 'users' ? adminUsersPage(kind)
     : section === 'models' ? adminModels()
-      : section === 'gw-console' ? adminGatewayConsole()
+      : section === 'gw-console' ? adminGatewayConsole(kind)
       : section === 'gateways' ? adminGatewaysPage(kind)
       : section === 'payments' ? adminPaymentsPage(kind)
       : section === 'redeem-codes' ? adminRedeemCodes()
@@ -2974,13 +2978,123 @@ async function viewAdmin(segments) {
   return page('admin', title, '运营后台 · ' + crumbs, body);
 }
 
-function adminGatewayConsole() {
-  return `<div class="card gw-console-wrap">
-    <div class="gw-console-bar">
-      <span class="link-quiet">网关原生面板已内嵌在本页运行（同一进程、同一端口、同一地址）。导入账号、查看原生统计都在这里完成。</span>
-      <a class="btn sm" href="/dashboard" target="_blank" rel="noopener">新窗口打开 ↗</a>
+async function adminGatewayConsole(kind) {
+  const tab = kind || 'overview';
+  if (tab === 'accounts') return adminGatewayAccounts();
+  if (tab === 'selection') return adminGatewaySelection();
+  if (tab === 'settings') return adminGatewaySettings();
+  return adminGatewayOverview();
+}
+
+async function adminGatewayOverview() {
+  const data = await api('/api/admin/gateway/overview').then(r => r.data);
+  const h = data.health || {};
+  const realmCur = (data.realm && data.realm.current) || h.realm || 'cn';
+  const s = data.settings || {};
+  const realms = [['intl', '国际版'], ['cn', '国内版'], ['codearts', 'CodeArts'], ['raccoon', '小浣熊']];
+  const realmBtns = realms.map(([id, label]) =>
+    `<button class="btn ${realmCur === id ? 'primary' : 'ghost'} sm" type="button" data-action="gw-realm" data-realm="${id}">${label}</button>`).join('');
+  return `
+    <div class="grid cols-4 mb16">
+      <div class="stat"><div class="label">内嵌网关状态</div><div class="value">${h.ok ? '运行中' : '异常'}</div>
+        <div class="meta">同一进程运行 · ${esc(String(h.version || s.version || ''))}</div></div>
+      <div class="stat"><div class="label">上游账号池</div><div class="value">${fmtInt(h.accounts_ready !== undefined && h.accounts_ready !== null ? h.accounts_ready : data.accounts.enabled)} / ${fmtInt(h.accounts !== undefined && h.accounts !== null ? h.accounts : data.accounts.total)}</div>
+        <div class="meta">可用账号 / 总账号 · 启用 ${fmtInt(data.accounts.enabled)}</div></div>
+      <div class="stat"><div class="label">当前默认出口</div><div class="value">${esc(realmCur)}</div>
+        <div class="meta">用户 Key 未绑定 realm 时使用</div></div>
+      <div class="stat"><div class="label">代理路由</div><div class="value">门户自计量</div>
+        <div class="meta">统一入口 /v1 · 按套餐限流记账</div></div>
     </div>
-    <iframe src="/dashboard" title="网关原生控制台" class="gw-console-frame"></iframe>
+    <div class="card mb16">
+      <div class="card-title"><h2>默认出口与常用开关</h2><button class="btn ghost sm" type="button" data-action="gw-refresh">刷新</button></div>
+      <p class="link-quiet mb12">切换默认出口会立即写入网关运行态；门户与原生网关共用这份配置，不需要重启任何进程。</p>
+      <div class="row mb16">${realmBtns}</div>
+      <div class="row tight">
+        <span class="badge ${s.models_only_available ? 'green' : 'gray'}">仅展示可用模型：${s.models_only_available ? '开' : '关'}</span>
+        <span class="badge ${(s.account_pool || s.pool_separation_enabled) ? 'green' : 'gray'}">池隔离：${(s.account_pool || s.pool_separation_enabled) ? '开' : '关'}</span>
+        <span class="badge ${s.enable_anthropic_messages ? 'green' : 'gray'}">Anthropic Messages：${s.enable_anthropic_messages ? '开' : '关'}</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-title"><h2>从这里开始</h2></div>
+      <div class="grid cols-3">
+        <div class="card"><b>模型账号池</b><p class="link-quiet mt8">查看账号健康、启停账号、测试连通与调整权重。</p><div class="mt12"><a class="btn ghost sm" href="#/admin/gw-console/accounts">进入管理 →</a></div></div>
+        <div class="card"><b>模型勾选与同步</b><p class="link-quiet mt8">勾选网关可提供的模型，保存后自动同步到门户模型广场。</p><div class="mt12"><a class="btn ghost sm" href="#/admin/gw-console/selection">进入设置 →</a></div></div>
+        <div class="card"><b>网关参数</b><p class="link-quiet mt8">设置可用性过滤、池隔离与协议兼容开关。</p><div class="mt12"><a class="btn ghost sm" href="#/admin/gw-console/settings">进入参数 →</a></div></div>
+      </div>
+    </div>`;
+}
+
+async function adminGatewayAccounts() {
+  const data = await api('/api/admin/gateway/accounts?provider=workbuddy').then(r => r.data);
+  const rows = (data.accounts || []).map(a => `<tr>
+    <td><b>${esc(a.nickname || a.uid.slice(0, 8))}</b><div class="mono-sm">${esc(a.uid.slice(0, 12))}…</div></td>
+    <td>${esc(a.realm || data.realm || '默认')}</td>
+    <td>${esc(a.scope)}</td>
+    <td class="num">${fmtInt(a.weight)}</td>
+    <td>${a.enabled ? '<span class="badge green">启用</span>' : '<span class="badge gray">停用</span>'}</td>
+    <td><span class="badge ${/ok|healthy|ready/i.test(a.health) ? 'green' : 'gray'}">${esc(a.health || '未知')}</span>
+      ${a.last_error ? `<div class="mono-sm">${esc(a.last_error.slice(0, 60))}</div>` : ''}</td>
+    <td><div class="row tight">
+      <button class="btn ghost sm" type="button" data-action="gw-acct" data-act="${a.enabled ? 'disable' : 'enable'}" data-uid="${esc(a.uid)}">${a.enabled ? '停用' : '启用'}</button>
+      <button class="btn ghost sm" type="button" data-action="gw-acct" data-act="test" data-uid="${esc(a.uid)}">测试</button>
+      <button class="btn ghost sm" type="button" data-action="gw-acct" data-act="weight" data-weight="${a.weight}" data-uid="${esc(a.uid)}">权重</button>
+      <button class="btn ghost sm" type="button" data-action="gw-acct" data-act="delete" data-uid="${esc(a.uid)}">删除</button>
+    </div></td>
+  </tr>`).join('');
+  return `<div class="card">
+    <div class="card-title"><h2>模型账号池（启用 ${fmtInt(data.enabled)} / 共 ${fmtInt(data.total)}）</h2>
+      <button class="btn ghost sm" type="button" data-action="gw-refresh">刷新列表</button></div>
+    <p class="link-quiet mb12">列表直接读取本进程内嵌网关的实时账号池。修改立即生效到网关推理调度。</p>
+    <table><thead><tr><th>账号</th><th>出口</th><th>池范围</th><th>权重</th><th>状态</th><th>健康</th><th>操作</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7" class="empty">还没有导入账号。请先在网关原生面板完成 OAuth 登录导入后刷新。</td></tr>'}</tbody></table>
+  </div>`;
+}
+
+async function adminGatewaySelection() {
+  const data = await api('/api/admin/gateway/model-selection').then(r => r.data);
+  const selected = new Set(data.selected_models || []);
+  // 网关未配置勾选时代表「不限制」，默认全勾展示当前开放全集。
+  const precheckAll = !data.configured;
+  const rows = (data.catalog || []).map(m => `<tr>
+    <td><input type="checkbox" class="gw-model-check" data-id="${esc(m.id)}" ${(precheckAll || selected.has(m.id)) ? 'checked' : ''}></td>
+    <td><b>${esc(m.name || m.id)}</b><div class="mono-sm">${esc(m.id)}</div></td>
+    <td>${esc(m.owned_by || '—')}</td>
+  </tr>`).join('');
+  return `<div class="card">
+    <div class="card-title"><h2>网关模型勾选与门户同步</h2>
+      <div class="row tight">
+        <button class="btn ghost sm" type="button" data-action="gw-selection-clear">清空限制（不限制模型）</button>
+        <button class="btn primary sm" type="button" data-action="gw-selection-save">保存勾选并同步到模型广场</button>
+      </div></div>
+    <p class="link-quiet mb12">当前状态：${data.configured ? '已按下方勾选限制网关目录' : '未限制（默认全部开放）'}，候选模型 ${fmtInt((data.catalog || []).length)} 个。
+      点保存后会先写入网关勾选清单，再自动触发门户模型同步。</p>
+    <div class="row mb12">
+      <button class="btn ghost sm" type="button" data-action="gw-selection-all">全选 / 全不选</button>
+    </div>
+    <table><thead><tr><th></th><th>模型</th><th>来源</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="3" class="empty">网关当前目录为空</td></tr>'}</tbody></table>
+  </div>`;
+}
+
+async function adminGatewaySettings() {
+  const s = await api('/api/admin/gateway/settings').then(r => r.data);
+  const items = [
+    ['models_only_available', '仅展示/提供当前可用模型', '开启后只返回当前账号池确实能服务的模型；关闭时目录缓存模型也会出现在 /v1/models。'],
+    ['account_pool', '模型池隔离（pool_separation_enabled）', '开启后文本池与媒体池严格隔离，跨池调用会被拒绝。'],
+    ['unified_models_enabled', '统一模型映射开关', '开启后使用门户同步的统一模型映射表路由渠道模型。'],
+    ['enable_anthropic_messages', 'Anthropic Messages 协议入口', '开启后网关支持 Anthropic /v1/messages 客户端接入。'],
+    ['realm_fallback_enabled', '出口故障回退', '主出口不可用时自动回退到其它可用出口。'],
+  ];
+  const rows = items.map(([key, title, desc]) => {
+    const val = key === 'account_pool' ? (s.account_pool !== undefined ? s.account_pool : s.pool_separation_enabled) : s[key];
+    return `<label class="gw-setting-row"><input type="checkbox" class="gw-setting-check" data-key="${key}" ${val ? 'checked' : ''}>
+      <span><b>${title}</b><span class="link-quiet block mt8">${desc}</span></span></label>`;
+  }).join('');
+  return `<div class="card">
+    <div class="card-title"><h2>网关参数设置</h2><button class="btn primary sm" type="button" data-action="gw-settings-save">保存网关参数</button></div>
+    <p class="link-quiet mb12">保存后直接写入本进程内嵌网关并立即生效。</p>
+    ${rows}
   </div>`;
 }
 
@@ -6915,6 +7029,64 @@ function revealKey(key, title, meta) {
     <p class="link-quiet mt12">下一步：打开<a href="#/docs">接入指南</a>，
       把 Base URL 与这把 Key 填进客户端。</p>`);
 }
+
+Object.assign(actions, {
+  'gw-refresh': async () => { await render(); },
+  'gw-realm': async (node) => {
+    await api('/api/admin/gateway/realm', { method: 'POST', body: { realm: node.getAttribute('data-realm') } });
+    toast('默认出口已切换', 'ok');
+    await render();
+  },
+  'gw-acct': async (node) => {
+    const act = node.getAttribute('data-act');
+    const uid = node.getAttribute('data-uid') || '';
+    const body = { provider: 'workbuddy', action: act, uid: uid };
+    if (act === 'delete' && !window.confirm('确定从网关删除这个账号吗？')) return;
+    if (act === 'weight') {
+      const cur = Number(node.getAttribute('data-weight')) || 1;
+      const val = window.prompt('设置账号权重（1-100）：', String(cur));
+      if (val === null) return;
+      body.weight = Number(val);
+      if (!Number.isInteger(body.weight) || body.weight < 1 || body.weight > 100) {
+        toast('权重必须是 1 到 100 的整数', 'err');
+        return;
+      }
+    }
+    await api('/api/admin/gateway/accounts/action', { method: 'POST', body: body, timeoutMs: 60000 });
+    toast(act === 'test' ? '账号测试请求已下发完成' : '账号操作已生效', 'ok');
+    await render();
+  },
+  'gw-selection-all': async (node) => {
+    const boxes = Array.from(document.querySelectorAll('.gw-model-check'));
+    const anyUnchecked = boxes.some(box => !box.checked);
+    boxes.forEach(box => { box.checked = anyUnchecked; });
+  },
+  'gw-selection-clear': async () => {
+    if (!window.confirm('清空限制后网关不限制模型数量，确定清空吗？')) return;
+    const res = await api('/api/admin/gateway/model-selection', { method: 'POST', body: { models: [] } });
+    const d = res.data || {};
+    toast('已清空网关模型限制并同步门户（模型目录 ' + ((d.portal_sync || {}).count || 0) + ' 个）', 'ok');
+    await render();
+  },
+  'gw-selection-save': async () => {
+    const models = Array.from(document.querySelectorAll('.gw-model-check'))
+      .filter(box => box.checked).map(box => box.getAttribute('data-id'));
+    const res = await api('/api/admin/gateway/model-selection', { method: 'POST', body: { models: models }, timeoutMs: 60000 });
+    const d = res.data || {};
+    const count = d.portal_sync ? d.portal_sync.count : 0;
+    toast('已保存网关勾选 ' + models.length + ' 个并同步到门户（同步 ' + count + ' 个）', 'ok');
+    await render();
+  },
+  'gw-settings-save': async () => {
+    const settings = {};
+    document.querySelectorAll('.gw-setting-check').forEach(box => {
+      settings[box.getAttribute('data-key')] = !!box.checked;
+    });
+    await api('/api/admin/gateway/settings', { method: 'POST', body: { settings: settings } });
+    toast('网关参数已保存并生效', 'ok');
+    await render();
+  },
+});
 
 /* ------------------------------------------------------------ 事件绑定 */
 document.addEventListener('click', async (event) => {

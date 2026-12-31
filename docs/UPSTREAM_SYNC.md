@@ -46,7 +46,7 @@ git diff --stat 680b7031442a3c7b1e5cca764486390d1fd4bf1a HEAD -- backend/ fronte
 - `proxy.py`：`forward_headers` 注入 `X-Suite-Internal-Hop`（防同端口自计量回源递归）。
 - `service.py`：`_sync_models` 只在 `selected_set` 非空时过滤交集。
 - `config.py` 与 `gateway_admin.py`：`raccoon` realm 支持。
-- `web/app.js` 与 `web/app.css`：`gw-console` 导航项、`adminGatewayConsole()` 与 `.gw-console-*` CSS 类（门户 CSP `style-src 'self'`，不得使用内联 `style=""`）。
+- `web/app.js` 与 `web/app.css`：`gw-console` 导航项、`adminGatewayConsole()` 与 `.gw-setting-row` 样式与后端桥接 `gw_bridge.py`（门户 CSP `style-src 'self'`，不得使用内联 `style=""`）。
 - 版本：`VERSION`、`portal/VERSION`、`portal/wbportal/__init__.py`、`suite/__init__.py` 同步更新。
 
 ## 3. 同步后必跑

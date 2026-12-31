@@ -62,10 +62,14 @@
 - 默认站点名 `WorkBuddy2API-Suite`、默认发件名 `WorkBuddy2API-Suite`。
 - 版本统一为 `1.0.0`（根 `VERSION`、`portal/VERSION`、`portal/wbportal/__init__.py`、`suite/__init__.py`）。
 
-### 4.5 `web/app.js` 与 `web/app.css`
-- `ADMIN_NAV` 新增 `{ id: 'gw-console', label: '网关控制台' }`，`viewAdmin` 分发新增 `adminGatewayConsole()`。
-- 该视图把 `/dashboard` 以同源 `<iframe class="gw-console-frame">` 内嵌在运营后台页面中，样式使用 `app.css` 中的
-  `.gw-console-wrap` / `.gw-console-bar` / `.gw-console-frame`（遵守门户 CSP `style-src 'self'`，不用内联 `style=""`）。
+### 4.5 `web/app.js`、`web/app.css` 与新增 `gw_bridge.py`
+- `ADMIN_NAV` 的 `gw-console` 下建 4 个原生页面：`overview`（网关概览）、`accounts`（模型账号池）、
+  `selection`（模型勾选与同步）、`settings`（网关参数）。全部由原生 DOM 渲染，不使用 iframe 嵌入上游紫皮面板。
+- 新增 `portal/wbportal/gw_bridge.py` 并在 `api.py` 注册 `/api/admin/gateway/overview|accounts|realm|accounts/action|model-selection|settings`
+  （GET/POST，`auth="admin"`，CSRF 由门户统一拦截，操作写审计日志）。网关 `X-Panel-Token` 只在后端使用。
+- `save_model_selection` 先 `POST /agents/model-selection` 写网关勾选，再立即调用 `portal.sync_models(force=True)`，
+  把网关勾选结果同步进门户模型管理与模型广场。
+- 设置页复选框行样式使用 `app.css` 中的 `.gw-setting-row`（遵守 CSP `style-src 'self'`）。
 
 ## 5. 关键运行决策
 

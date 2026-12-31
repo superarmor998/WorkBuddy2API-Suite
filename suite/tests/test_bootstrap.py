@@ -31,15 +31,8 @@ class SuiteBootstrapTest(unittest.TestCase):
                 self.assertEqual(pcfg["listen_port"], 18095)
                 self.assertEqual(envs["portal"]["WB_PANEL_PASSWORD"], "SuitePanel#2026Strong!")
 
-                sys.path.insert(0, str(Path(cfg["gateway_dir"])))
-                try:
-                    import wb_settings
-                    accounts = str(layout["accounts"])
-                    self.assertFalse(
-                        wb_settings.verify_panel_password(accounts, "SuitePanel#2026Strong!")
-                        and False)
-                finally:
-                    sys.path.remove(str(Path(cfg["gateway_dir"])))
+                self.assertTrue(layout["secrets"].is_dir())
+                self.assertEqual(len(envs["portal"]["WB_SUITE_HOP_TOKEN"]) >= 32, True)
             finally:
                 for k in ("WB_SUITE_HOP_TOKEN", "WB_PORTAL_TOTP_KEY", "WB_PANEL_PASSWORD"):
                     os.environ.pop(k, None)

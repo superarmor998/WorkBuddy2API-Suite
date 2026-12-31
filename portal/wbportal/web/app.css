@@ -1,4 +1,4 @@
-/* ==========================================================================
+﻿/* ==========================================================================
    饕鬄API 门户 · 「细线控制台」视觉体系
    浅色纸面底 + 1px 细线框 + 青绿主色；左侧导航、直角化组件、等宽数字。
    ========================================================================== */
@@ -697,6 +697,6 @@ td.wrap { max-width: 340px; overflow-wrap: anywhere; }
 /* 备份保留份数输入框宽度（避免内联 style，满足 CSP style-src 'self'） */
 .input-narrow { max-width: 120px; }
 
-.gw-console-wrap { padding: 0 !important; overflow: hidden; }
-.gw-console-bar { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--line); gap: 12px; }
-.gw-console-frame { display: block; width: 100%; height: calc(100vh - 230px); min-height: 620px; border: 0; background: #fff; }
+.gw-setting-row { display: flex; align-items: flex-start; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.gw-setting-row:last-child { border-bottom: 0; }
+.block { display: block; }
