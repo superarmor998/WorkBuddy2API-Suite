@@ -154,11 +154,42 @@ jobs:
             --out "dist/workbuddy2api-hub-$tag.zip"
           if ($LASTEXITCODE -ne 0) { throw "portable build failed" }
 
-          # 用包内自带的 Python 真实启动并校验管理页与用户页
-          $stage = Join-Path $env:RUNNER_TEMP "smoke-portable"
+          # 用上游 release.yml 同款 Invoke-WebRequest 实机探活方式，验证管理页与用户页
+          $zipPath = (Resolve-Path "dist/workbuddy2api-hub-$tag.zip").Path
+          $stage = Join-Path $env:RUNNER_TEMP ("smoke-portable-" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
           Expand-Archive -Path "dist/workbuddy2api-hub-$tag.zip" -DestinationPath $stage -Force
-          python -X utf8 release/verify_portable_suite.py (Join-Path $stage "wb-proxy")
-          if ($LASTEXITCODE -ne 0) { throw "portable boot smoke failed" }
+          $root = Join-Path $stage "wb-proxy"
+          $py = Join-Path $root "python\python.exe"
+          $outLog = Join-Path $env:RUNNER_TEMP "smoke-out.log"
+          $errLog = Join-Path $env:RUNNER_TEMP "smoke-err.log"
+          $proc = Start-Process -FilePath $py -ArgumentList 'wb_proxy.py', '--host', '127.0.0.1', '--port', '8799' `
+            -WorkingDirectory $root -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 120; $i++) {
+              Start-Sleep -Milliseconds 500
+              try {
+                $r = Invoke-WebRequest 'http://127.0.0.1:8799/health' -UseBasicParsing -TimeoutSec 3 -NoProxy
+                if ($r.StatusCode -eq 200) { $ok = $true; Write-Host "health 200 ok"; break }
+              } catch { Write-Host "probe $i err: $($_.Exception.Message)" }
+            }
+            if (-not $ok) {
+              Write-Host "--- stdout ---"; Get-Content $outLog -ErrorAction SilentlyContinue
+              Write-Host "--- stderr ---"; Get-Content $errLog -ErrorAction SilentlyContinue
+              throw "便携包启动后 /health 没有响应"
+            }
+            $admin = Invoke-WebRequest 'http://127.0.0.1:8799/' -UseBasicParsing -TimeoutSec 15 -NoProxy
+            $user = Invoke-WebRequest 'http://127.0.0.1:8799/user' -UseBasicParsing -TimeoutSec 15 -NoProxy
+            $ujs = Invoke-WebRequest 'http://127.0.0.1:8799/module-assets/user-ext.js' -UseBasicParsing -TimeoutSec 15 -NoProxy
+            $pjs = Invoke-WebRequest 'http://127.0.0.1:8799/module-assets/panel-ext.js' -UseBasicParsing -TimeoutSec 15 -NoProxy
+            if ($admin.StatusCode -ne 200 -or $admin.Content -notmatch 'modNavGroup') { throw "admin page integration check failed" }
+            if ($user.StatusCode -ne 200 -or $user.Content -notmatch 'userLoginView' -or $user.Content -match 'panelPwdInput') { throw "user page check failed" }
+            if ($ujs.StatusCode -ne 200 -or $pjs.StatusCode -ne 200) { throw "module assets check failed" }
+            Write-Host "portable boot + / + /user + assets ALL PASS"
+          } finally {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          }
 
           $sha = (Get-FileHash "dist/workbuddy2api-hub-$tag.zip" -Algorithm SHA256).Hash.ToLower()
           python -X utf8 release/windows_clean.py "dist/workbuddy2api-hub-$tag.zip" --sha256 "$sha" `
