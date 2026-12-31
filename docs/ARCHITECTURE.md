@@ -1,68 +1,87 @@
-# 架构设计（ARCHITECTURE）
+# 架构设计（ARCHITECTURE）· 单进程一体化
 
-## 1. 两个子系统在融合后的角色
+本项目的核心原则：**一套代码、一个进程、一个监听端口、一套 Web 界面**。
+不是用 supervisor 管两个服务，也不是网关和门户分容器部署。
 
-| 层 | 来源 | 进程 | 端口 | 职责 |
-|---|---|---|---|---|
-| 数据面网关 | niyouqianma/workbuddy2api-hub | `wb_upgrade.py` → `wb_proxy.py`（默认）或 `wb-gateway`（Go） | 容器内 8788 | 账号池、渠道转发、模型目录、`/v1/*` 推理、原生面板 |
-| 控制面与门户 | Workbuddy2API-Hub-Portal | `portal/run.py` | 容器内 8090 | 用户注册/OTP 登录、Key 开通与下发、模型广场、用量、套餐支付、运营后台、自计量代理 |
-| 编排层 | 本项目新增 `suite/` | `suite.entrypoint`（PID 1） | — | 配置合并、密钥生成与持久化、面板口令同步、门户配置生成、双进程启停与崩溃守护 |
-
-## 2. 一体化请求链路（默认 `usage_mode=portal`）
+## 1. 运行时拓扑
 
 ```
-客户端（OpenAI SDK / Cherry Studio / 任何 OpenAI 兼容工具）
-  │  Authorization: Bearer sk-wb-xxx
-  │  Base URL: http://<host>:8090/v1
-  ▼
-门户 8090（proxy.py 自计量代理）
-  ├─ 校验 Key 摘要归属、套餐配额、RPM / TPM / TPD 分档限流
-  ├─ 强制 stream_options.include_usage=true（Chat Completions 流式）
-  ├─ 加权/健康优先选择启用网关（默认 http://127.0.0.1:8788），剔除 Cookie/CSRF/面板头
-  ▼
-网关 8788（同容器进程组）
-  ├─ 识别 api_keys 中的用户 Key（门户创建时同步写入网关 settings.json）
-  ├─ 强制 realm / models 白名单 / 并发 / 日 Token / 积分上限
-  └─ 转发上游 WorkBuddy / CodeArts / Raccoon 渠道并返回响应（SSE 或 JSON）
-  ▼
-门户解析响应中的 usage，写入门户 SQLite（积分、用量日聚合、事件去重、最新调用）
-  ▼
-用户在门户「总览 / 用量洞察 / 账户中心」实时看到消耗
+唯一进程：python run.py（容器 PID 1）
+  │
+  ├─ EmbeddedGatewayRuntime（backend/wb_embedded.py）
+  │    在进程内调用 wb_proxy._apply_cli_overrides + _bootstrap_runtime：
+  │    初始化账号池、调度器、价格刷新、凭证刷新、设置、uTLS/Python TLS 配置、账本索引等。
+  │    ★ 不绑定任何 HTTP socket、不起任何子服务进程。
+  │
+  ├─ 内嵌网关处理类：wb_proxy.Handler（网关原生面板 + 管理 API + 原生路由）
+  │
+  ├─ 门户对象（wbportal.service.Portal + Store + Mailer + GatewayClient）
+  │    门户监听前先调 portal.bootstrap() 之前把 HTTP 服务拉起来，bootstrap 一次就连通内嵌网关。
+  │
+  └─ UnifiedHTTPServer（ThreadingHTTPServer，唯一监听 socket，默认 0.0.0.0:8090）
+       └─ UnifiedHandler（同时继承门户 Handler 并实现网关分发）
+            按请求路径与认证头分发给门户或网关的原生 Handler 方法
 ```
 
-为什么默认走门户自计量代理：
-- **单端口对外**：一个 `8090` 同时承载 Web UI 与 OpenAI 兼容 API，展示给用户的
-  `gateway_base_url` 自动就是 `http://<host>:<port>/v1`。
-- **不依赖账本文件格式**：上游 `wb_upgrade.py` 新装会把主账本转成 `usage/ledger.sqlite3`
-  并把 `usage.jsonl` 归档；自计量直接从响应流解析 `usage`，不受归档/轮转影响。
-- **限额前置**：套餐的 RPM/TPM/TPD 在进入上游之前拦截。
+进程内通过 `backend/wb_*.py` 与 `portal/wbportal/` 共存的包名空间工作（`wb_*` 与 `wbportal` 无前缀冲突），
+`portal/` 与 `backend/` 都加入 `sys.path` 供请求线程延迟 import。
 
-网关自身的 `usage` 统计与门户自计量互不干扰：网关仍记录它自己的账本用于原生面板，
-门户账本则对应用户套餐积分。两者不要在同一入口重复计入同一套积分（因此门户在非 `portal`
-模式下会对 8090 的 `/v1/*` 明确返回 503 `portal_proxy_disabled`，防止双计）。
+## 2. 单端口路由分发规则（`suite/app.py`）
 
-## 3. 控制面调用链（门户 → 网关）
+一个端口上哪些请求归门户、哪些归网关，规则固定且可审计：
 
-门户后端用 `GatewayClient` 在服务器对服务器地调用网关，不经过浏览器跨域：
+| 请求特征 | 交给谁 | 说明 |
+|---|---|---|
+| `/`、`/index.html`、`/app.js`、`/app.css`、`/gateway-admin.js`、`/favicon.svg`、`/assets/*` | 门户 | 门户 SPA 与静态资源 |
+| `/api/*`（不含 `/api/external`） | 门户 | 门户所有 JSON API（含 `/api/health`） |
+| `/v1/*` 且请求头**不带** `X-Panel-Token` 且**不带**有效内部跳转头 | 门户自计量代理 | 外部用户用 `sk-wb-` Key 调模型，统一走门户限流与记账 |
+| `/api/external*`、`/dashboard`、`/panel/*`、`/settings*`、`/accounts*`、`/usage/*`、`/health`、`/realm`、`/web/*` 等其它一切路径 | 网关 `wb_proxy.Handler` | 网关原生面板与管理路由 |
+| `/v1/*` 带有效内部跳转头（`X-Suite-Internal-Hop`） | 网关 `wb_proxy.Handler` | 门户自计量代理的回源请求，防止同端口递归 |
+| `/v1/*` 带 `X-Panel-Token`（且不带内部跳转头） | 网关 `wb_proxy.Handler` | 网关原生面板（`/dashboard`）自己拉模型目录用面板令牌鉴权 |
 
-- `POST /panel/login`（`{"password": ...}`）→ 换 `X-Panel-Token`（进程内缓存 45 分钟，401 自动重登一次）。
-- `GET /settings`、`POST /settings/save`（始终带 `deleted_api_key_ids` 走 upsert）→ 下发/启停/轮换/删除 Key 与渠道配置。
-- `GET /v1/models`（`Authorization: Bearer <门户服务 Key>`）→ 拉取网关真实模型目录，结合 `/agents/model-selection` 已勾选集合过滤。
-- `GET /accounts`、`GET /codearts/accounts`、`GET /raccoon/accounts` → 渠道与账号快照（融合网关已补齐 `realm`、`models` 并支持面板令牌）。
-- `POST /accounts/set` / `/{provider}/accounts/{action}` → 账号启停、分组、权重、连通性测试。
+### 为什么不会被伪造跳转头绕过门户计量
 
-## 4. 双进程守护（`suite/supervisor.py`）
+- `X-Suite-Internal-Hop` 的值是 `prepare_runtime` 每次启动随机生成的 `secrets.token_urlsafe(32)`，
+  **只写入本进程环境变量 `WB_SUITE_HOP_TOKEN`，绝不写入磁盘上的 `portal.config.json`**。
+- `proxy.py` 的 `_forward_request_headers` 用白名单复制客户端请求头（不含 `X-Suite-Internal-Hop`），
+  外部客户端自带的伪造跳转头在回源前就被丢掉；内部回源时再注入真实令牌。
+- 因此外部用户直接打 `8090/v1/chat/completions` 只能走门户代理；只有门户自己发起的回源才直达网关。
 
-- 先启动网关子进程并轮询 `http://<loopback>:<gw_port>/health`（最长 90s；Python 引擎恒 200，Go 引擎 503 视为已监听降级）。
-- 网关就绪后再启动门户，门户 `bootstrap()` 第一次就能连通网关：创建设备服务 Key、下发配额、同步模型目录。
-- 子进程退出后按指数退避重启（秒退 1s → 2s → 4s … 封顶 30s；稳定运行超 5 分钟后故障恢复 1s 快重启）。
-- 子进程 stdout/stderr 直接写入 `runtime/logs/gateway.log` 与 `portal.log` 文件，不经过 supervisor 管道，避免缓冲打满死锁。
-- 收到 SIGTERM/SIGINT 时先停门户再停网关，POSIX 下向进程组发信号回收 `wb_upgrade.py` 及其孙进程。
+## 3. Handler 浅实例复用（同 socket 安全调用两套 Handler）
 
-## 5. 双容器分离模式（`docker-compose.split.yml`）
+网关 `Handler` 是完整的 `BaseHTTPRequestHandler` 子类，它依赖：
+- `self.rfile` / `self.wfile` / `self.headers` / `self.command` / `self.path` / `self.client_address`（本请求已有的连接状态）
+- `self.server.server_address`（标准 HTTP 服务器属性）
+- `self.__dict__` 中的连接级状态
 
-适合希望网关与门户分开扩缩/重启的场景：
-- `gateway` 容器：`Dockerfile.gateway` 构建，监听 8788，存储在 `./runtime/gateway/{accounts,usage}`。
-- `portal` 容器：`Dockerfile.portal` 构建，`gateway.base_url=http://gateway:8788`（走 compose 内部 DNS），
-  通过只读共享挂载 `./runtime/gateway/usage:/gw-usage` 使用 `file` 账本采集用量。
-- 注意 `file` 模式下用户直连模型 API 走网关 8788（`gateway.public_base_url` 在模板里填展示地址）。
+`UnifiedHandler._dispatch_to_gateway` 不执行 `BaseHTTPRequestHandler.__init__`（避免二次读请求行/循环 `handle`），而是：
+
+1. `inst = wb_proxy.Handler.__new__(wb_proxy.Handler)`，把外层 `self.__dict__` 复制给 `inst`（共享同一条 socket 的 `rfile`/`wfile`）。
+2. 按上游 `handle_one_request` 的约定显式重置网关每请求字段：
+   `key_entry=None`、`_hybrid_verified=False`、`_json_etag=None`、`_json_extra_headers=None`、`_body_consumed=False`。
+   保证 HTTP/1.1 keep-alive 复用连接时，上一请求的登录身份绝不会串到下一请求。
+3. 调用 `inst.do_<method>()`（`HEAD` 请求用内存缓冲捕获响应并只回写响应头）。
+4. 结束后把 `inst.close_connection` 写回外层 `self.close_connection` 并 flush `wfile`，让外层标准 `http.server` 循环正确决定是否保持连接。
+
+## 4. 内嵌网关与门户的无环回环依赖
+
+门户的 `gateway.base_url` 在自动生成的 `portal.config.json` 里写为 `http://127.0.0.1:<本进程端口>`：
+- 门户 `GatewayClient` 调 `/panel/login`、`/settings`、`/accounts` → 走 127.0.0.1 本机 TCP → 被 `UnifiedHandler` 交给网关 `Handler`。
+- 门户 `GatewayClient.models()` 调 `/v1/models` 时同时带 `X-Suite-Internal-Hop` → 直达网关 Handler，不会落入门户自计量代理。
+- 外部用户的 `/v1` 请求进门户代理后，`proxy.py` 用 `http.client.HTTPConnection` 连 `127.0.0.1:<本进程端口>` 并注入跳转头 → 网关 `Handler` 执行推理。因为 `UnifiedHTTPServer` 是多线程服务器（`daemon_threads=True`），调用线程与处理线程不同，不会自死锁。
+
+## 5. 启动顺序与优雅停机
+
+启动顺序：
+1. `prepare_runtime`：建目录、持久化面板口令/TOTP 密钥、校验管理员密码强度、生成 `portal.config.json`（不含秘密）。
+2. `EmbeddedGatewayRuntime.start()`：在进程内初始化网关运行时（后台调度线程启动，不开端口）。
+3. 构建 `Portal` / `Api` / `UnifiedHTTPServer`，后台线程执行 `httpd.serve_forever()`，此时唯一端口开始接受连接。
+4. 门户 `portal.bootstrap()` 连接 `http://127.0.0.1:<port>` 的内嵌网关（自动创建设备服务 Key、同步配额与模型）。
+5. 设置 `httpd.bootstrap_done = True`（此前 `/api/*` 返回 503 `bootstrapping` 防止半初始化访问），启动门户后台同步。
+
+停机（SIGTERM / SIGINT / Windows SIGBREAK）：
+1. `portal.stop_background()` 停门户同步线程；
+2. `httpd.shutdown()` + `server_close()` 关唯一监听 socket；
+3. `store.close()` 关门户 SQLite；
+4. `EmbeddedGatewayRuntime.stop()` 依次停设备令牌供给、上游调度/刷新任务（`_stop_wizard_writers`）、工作线程池（`wb_workers.stop`）与网关存储。
+主线程退出码为 0，进程内没有任何残留非守护线程阻止退出（已在端到端测试中验证）。

@@ -15,6 +15,7 @@ import collections
 import http.client
 import inspect
 import json
+import os
 import posixpath
 import re
 import select
@@ -983,6 +984,10 @@ def _handle(handler, method, parsed, api):
         attempts.append((full, pick))
 
     forward_headers = _forward_request_headers(handler, len(request_body))
+    hop_token = os.environ.get("WB_SUITE_HOP_TOKEN") or ""
+    if hop_token:
+        # 单进程统一入口：标记这是门户自计量代理的内部回源请求，直达网关 Handler，防止同端口递归。
+        forward_headers["X-Suite-Internal-Hop"] = hop_token
     if _keepalive_enabled(api):
         # 连接复用要求上游别关连接：去掉原来固定发送的 Connection: close，
         # 空闲连接的生命周期由门户自己的空闲池（判活 + TTL）管理。

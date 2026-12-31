@@ -1,6 +1,5 @@
 @echo off
-rem WorkBuddy2API-Suite 本地直跑（无需 Docker）
-rem 用法：双击或在命令行运行 start-suite.bat
+rem WorkBuddy2API-Suite ?????????? Docker?
 cd /d "%~dp0"
 where python >nul 2>nul
 if errorlevel 1 (
@@ -8,4 +7,4 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-python -X utf8 -m suite.entrypoint %*
+python -X utf8 run.py %*

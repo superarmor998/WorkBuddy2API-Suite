@@ -1,44 +1,45 @@
 # AGENTS.md · WorkBuddy2API-Suite 维护指南
 
-本仓库是 **WorkBuddy2API-Hub 网关 + Workbuddy2API-Hub-Portal 门户** 的源码级融合项目。
+本仓库是 **WorkBuddy2API-Hub 网关 + Workbuddy2API-Hub-Portal 门户** 的**单进程融合**项目。
+
+## 核心架构红线：不拆成两个服务
+
+- **只有一个入口**：根目录 `run.py`（也支持 `python -m suite`）。不要在仓库根目录新增第二个入口脚本或启动第二套服务的 compose。
+- **只有一个进程**：网关通过 `backend/wb_embedded.py` 的 `EmbeddedGatewayRuntime` 在当前 Python 进程内初始化运行时（不绑 HTTP socket、不启子进程）。
+  **不要**重新引入 supervisor / 双进程守护 / 独立 8788 端口监听。
+- **只有一个 HTTP 端口**：`suite/app.py` 的 `UnifiedHTTPServer` 是唯一 `ThreadingHTTPServer` 实例，
+  `UnifiedHandler._dispatch` 按路由与请求头把请求交给门户 `Handler` 或网关 `wb_proxy.Handler`。
+- **只有一套部署文件**：根目录只有 `Dockerfile` 和 `docker-compose.yml`（只有一个服务、一个映射端口 8090）。
+  不要恢复 `docker-compose.split.yml`、`Dockerfile.portal`、`Dockerfile.gateway` 等分离部署文件。
+- **UI 只有一套外壳**：网关原生面板内嵌在门户「运营后台 → 网关控制台」中（`/dashboard` 同源 iframe），
+  也可直接在同端口访问 `/dashboard`。内嵌页样式必须用 `app.css` 类名（门户 CSP 禁内联 `style=""`）。
 
 ## 目录边界
 
-- `backend/`、`frontend/`、`gateway/`、`tools/`、`wrt/`、`pricing/`、`ops/`：
-  上游网关（基线 v2.9.7，commit `680b703`）。原始目录结构不要重排，上游测试依赖这些相对路径。
-- `portal/wbportal/`：门户 Python 包与前端（`portal/wbportal/web/`）。所有内部 import 都是 `import wbportal.xxx`。
-- `portal/run.py`：门户独立启动入口（`--config` / `--check` / `--version`）。注意 `wbportal.api.Api`
-  查找前端目录是相对 `api.py` 所在包目录的 `web/`，不要移动 `portal/wbportal/web/`。
-- `suite/`：一体化编排层（`config.py` 统一配置 → `bootstrap.py` 自动装配 → `supervisor.py` 双进程守护）。
-  容器 PID 1 为 `python -X utf8 -u -m suite.entrypoint`。
-- `tests/`：上游网关测试套件（`python tests/run_all.py [pattern]`）。
-- `suite/tests/`：融合层单测与端到端冒烟测试。
-- `docs/upstream/`：上游 README、AGENTS 与原始 LICENSE 归档，不作为当前项目 README 修改。
+- `backend/`、`frontend/`、`tools/`、`gateway/`、`tests/`：上游网关源码（基线 v2.9.7，commit `680b703`）。
+  `gateway/`（Go 源码）仅作上游参考保留，一体化 Python 镜像与运行时不编译也不使用它。
+- `portal/wbportal/`：门户包（import 名 `wbportal`），前端在 `portal/wbportal/web/`。
+- `suite/`：单进程统一配置、装配、HTTP 分发应用与测试。
+- `docs/upstream/`：上游 README/AGENTS/LICENSE/原 compose 归档，不作当前文档维护。
 
-## 修改铁律
+## 路由与鉴权修改注意事项
 
-1. 改两侧接口契约或字段时，先读 [UPSTREAM_BASE.md](UPSTREAM_BASE.md) 中列出的本地补丁；合并上游新版本后
-   重新应用/核对这些补丁，并在补丁处保留简短注释说明原因。
-2. 机密不入库：`accounts/`、`usage/`、`runtime/`、`.env`、`suite.json`、`portal.config.json`、
-   `bootstrap-admin.txt`、`totp.key` 都已在 `.gitignore` 忽略，提交前确认 `git status` 不含真实数据与密钥。
-3. 网关写 Key 必须用 upsert 语义：`POST /settings/save` 必须带 `"deleted_api_key_ids": []`（或真实删除列表），
-   否则没带到的存量 Key 会被网关软删。
-4. 门户写文件用纯标准库；不要随意给 `portal/` 或 `suite/` 引入第三方运行时依赖（Docker 网关镜像里唯一的
-   pip 依赖 `PyYAML` 仅供上游订阅桥使用）。
+1. 改 `suite/app.py` 的路由规则时，必须同时保证：
+   - 外部 `/v1/*`（无 `X-Panel-Token`、无有效 `WB_SUITE_HOP_TOKEN`）只走门户自计量代理；
+   - 门户回源（带有效 `X-Suite-Internal-Hop`）直达网关，绝不再落回代理（防死循环）；
+   - 原生面板带 `X-Panel-Token` 的 `/v1/*` 直达网关（网关自校验令牌）。
+2. 分发到网关 `Handler` 时必须像 `app.py` 那样按上游 `handle_one_request` 重置
+   `key_entry`、`_hybrid_verified`、`_json_etag`、`_json_extra_headers`、`_body_consumed`，并回写 `close_connection`。
+3. 网关 `POST /settings/save` 写 Key 始终带 `deleted_api_key_ids` 数组（upsert），防止误删未提交 Key。
+4. 机密文件（`runtime/`、`.env`、`suite.json`、`portal.config.json`、`bootstrap-admin.txt`、`totp.key`）严禁提交。
 
 ## 必跑验证
 
 ```bash
 python -m unittest suite.tests.test_config suite.tests.test_bootstrap -v
-python -X utf8 suite/tests/smoke_fusion.py
+python -X utf8 suite/tests/smoke_fusion.py   # 独立子进程跑 run.py，验证单端口、无递归、伪造头拦截、退出码 0、端口释放
 python tests/run_all.py settings --jobs 4
 python tests/run_all.py accounts --jobs 4
-```
-
-Docker 构建验证：
-
-```bash
-docker build -t workbuddy2api-suite:local .
+docker compose build
 docker compose up -d
-curl -fsS http://127.0.0.1:8090/api/health
 ```

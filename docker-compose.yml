@@ -1,42 +1,31 @@
-# WorkBuddy2API-Suite · 一体化编排（默认推荐）
-# 一条命令：cp .env.example .env（按需填写） → docker compose up -d --build
+# WorkBuddy2API-Suite · 单进程一体化部署
+# 唯一服务、唯一容器、唯一对外端口（默认 8090）。
+# 启动：cp .env.example .env （可选） → docker compose up -d --build
 services:
-  suite:
-    build:
-      context: .
-      args:
-        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+  app:
+    build: .
     image: ${SUITE_IMAGE:-workbuddy2api-suite:local}
     container_name: wb-suite
     restart: unless-stopped
-    stop_grace_period: 45s
+    stop_grace_period: 30s
     user: "${PUID:-0}:${PGID:-0}"
     ports:
-      # 用户入口：门户 Web + 自计量 OpenAI 兼容 API（/v1/*）
+      # 唯一对外端口：Web 门户 + 运营后台内嵌网关控制台 + /v1 API + 网关管理路由
       - "${SUITE_PUBLISH_PORT:-8090}:8090"
-      # 网关直连与原生面板：默认只绑宿主机回环，避免面板口令端口裸奔公网；
-      # 需要局域网直连网关时改为 "8788:8788"
-      - "${SUITE_GATEWAY_BIND:-127.0.0.1:8788}:8788"
     environment:
       TZ: ${TZ:-Asia/Shanghai}
-      WB_GATEWAY_ENGINE: ${WB_GATEWAY_ENGINE:-python}
-      SUITE_GATEWAY_HOST: "0.0.0.0"
+      SUITE_PORT: "8090"
       SUITE_PUBLIC_URL: ${SUITE_PUBLIC_URL:-}
       SUITE_ALLOWED_HOSTS: ${SUITE_ALLOWED_HOSTS:-}
       SUITE_OPEN_HOST: ${SUITE_OPEN_HOST:-true}
       SUITE_ADMIN_EMAIL: ${SUITE_ADMIN_EMAIL:-admin@portal.local}
       SUITE_ADMIN_PASSWORD: ${SUITE_ADMIN_PASSWORD:-}
       SUITE_PANEL_PASSWORD: ${SUITE_PANEL_PASSWORD:-}
-      SUITE_USAGE_MODE: ${SUITE_USAGE_MODE:-portal}
       SUITE_SMTP_BACKEND: ${SUITE_SMTP_BACKEND:-file}
       WB_PORTAL_SMTP_PASSWORD: ${WB_PORTAL_SMTP_PASSWORD:-}
       WB_PORTAL_TOTP_KEY: ${WB_PORTAL_TOTP_KEY:-}
     volumes:
-      # 持久化全部运行数据：accounts / usage / portal / outbox / secrets / logs
-      # 宿主机目录名用 ./runtime，避免与仓库自带的 ./data 目录冲突
       - ./runtime:/data
-      # 高级配置（SMTP host/username、套餐默认额度等）可取消下一行注释：
-      # - ./suite.json:/app/suite.json:ro
     healthcheck:
       test: ["CMD", "python", "-m", "suite.healthcheck"]
       interval: 15s

@@ -526,6 +526,7 @@ function route() {
 
 const ADMIN_NAV = [
   { id: 'overview', label: '运营概览', icon: 'gauge' },
+  { id: 'gw-console', label: '网关控制台', icon: 'server' },
   { id: 'users', label: '用户管理', icon: 'users', children: [
     { id: 'list', label: '用户列表' }, { id: 'plans', label: '套餐与额度' },
     { id: 'redeem-codes', label: '兑换码' }] },
@@ -2962,6 +2963,7 @@ async function viewAdmin(segments) {
   const crumbs = chain.length ? chain.map(item => item.label).join(' / ') : '运营后台';
   const body = await (section === 'users' ? adminUsersPage(kind)
     : section === 'models' ? adminModels()
+      : section === 'gw-console' ? adminGatewayConsole()
       : section === 'gateways' ? adminGatewaysPage(kind)
       : section === 'payments' ? adminPaymentsPage(kind)
       : section === 'redeem-codes' ? adminRedeemCodes()
@@ -2970,6 +2972,16 @@ async function viewAdmin(segments) {
           : section === 'system' ? adminSystemPage(kind)
             : adminOverview());
   return page('admin', title, '运营后台 · ' + crumbs, body);
+}
+
+function adminGatewayConsole() {
+  return `<div class="card gw-console-wrap">
+    <div class="gw-console-bar">
+      <span class="link-quiet">网关原生面板已内嵌在本页运行（同一进程、同一端口、同一地址）。导入账号、查看原生统计都在这里完成。</span>
+      <a class="btn sm" href="/dashboard" target="_blank" rel="noopener">新窗口打开 ↗</a>
+    </div>
+    <iframe src="/dashboard" title="网关原生控制台" class="gw-console-frame"></iframe>
+  </div>`;
 }
 
 function channelHealthBadge(health) {

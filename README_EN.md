@@ -1,44 +1,33 @@
-# WorkBuddy2API-Suite · Gateway + Portal All-in-One
+# WorkBuddy2API-Suite · Single-Process Gateway + Portal
 
 English | [简体中文](README.md)
 
-**One repository, one container, one command** that fuses the WorkBuddy2API-Hub gateway (data plane)
-with the Workbuddy2API-Hub-Portal (control plane and user front end), plus a supervision layer that
-wires them together automatically.
+**Truly fused into ONE program — not two services deployed side by side.**
 
-- **Gateway (upstream v2.9.7, kept intact under `backend/`, `gateway/`, `frontend/`, `tools/`)**:
-  multi-provider OpenAI-compatible API (WorkBuddy intl/cn, CodeArts, Raccoon), Python & Go engines,
-  multi-account pool, proxy slots, uTLS bridge and native admin dashboard.
-- **Portal (`portal/wbportal/`)**: user registration with email OTP, TOTP 2FA, `sk-wb-` API key issuance
-  and rotation, model plaza, usage insights, plan/payment/redeem modules and an operations admin panel.
-- **Fusion layer (`suite/`)**: unified config (`suite.json` / env), persistent auto-generated secrets
-  (gateway panel password and TOTP key, never written in plaintext to portal config files),
-  health-gated startup (gateway first, then portal), exponential-backoff restarts and graceful
-  process-group shutdown.
+- **One process**: `python run.py` (PID 1 in Docker). The gateway runtime is initialized inside the same Python process via `EmbeddedGatewayRuntime` (`backend/wb_embedded.py`), binding **no** separate socket and spawning **no** gateway child process.
+- **One listening port**: a single `ThreadingHTTPServer` on port `8090` serves the portal SPA, portal `/api/*`, user model calls on `/v1/*` (portal self-metering proxy), and the native gateway panel routes (`/dashboard`, `/settings`, `/accounts`, `/panel/login`, `/health`, etc.).
+- **One web UI**: the portal is the main shell, with an embedded native gateway console at **运营后台 → 网关控制台** (`/#/admin/gw-console`, same-origin iframe of `/dashboard`) for account import and native gateway management.
+- **One deployment**: only `Dockerfile` and `docker-compose.yml` exist at the repository root — one service `app`, one published port `8090`, one host data directory `./runtime`.
 
-## Quick Start (Docker Compose)
+## Quick Start
 
 ```bash
 git clone https://github.com/superarmor998/WorkBuddy2API-Suite.git
 cd WorkBuddy2API-Suite
 cp .env.example .env
 docker compose up -d --build
-# In China / restricted Go proxy networks:
-# GOPROXY=https://goproxy.cn,direct docker compose up -d --build
 ```
 
-| Endpoint | Default address | Notes |
-|---|---|---|
-| Portal UI & OpenAI API | `http://127.0.0.1:8090` and `http://127.0.0.1:8090/v1` | Exposed to LAN; single port via portal self-metering proxy |
-| Gateway native dashboard | `http://127.0.0.1:8788` | Bound to host loopback only by default |
-| Persistent state | `./runtime/` | Gateway accounts, portal DB, outbox, secrets, logs |
+Or run locally without Docker (Python 3.9+, zero third-party runtime dependencies):
 
-Initial admin:
-- Set `SUITE_ADMIN_EMAIL` and `SUITE_ADMIN_PASSWORD` in `.env`, or leave the password empty and read
-  `runtime/portal/bootstrap-admin.txt` (forced password change on first login).
-- With default `SUITE_SMTP_BACKEND=file`, verification codes are written to `runtime/outbox/*.txt`.
+```bash
+python run.py --port 8090 --data-dir ./runtime
+```
 
-Import upstream accounts via the gateway native dashboard (through an SSH local tunnel `ssh -L 8788:127.0.0.1:8788 ...`).
+Open `http://127.0.0.1:8090`:
+- Initial admin password (if `SUITE_ADMIN_PASSWORD` is unset): `runtime/portal/bootstrap-admin.txt`
+- Verification codes (default `file` mail backend): `runtime/outbox/*.txt`
+- Native gateway panel password (for importing accounts in 网关控制台): `runtime/secrets/panel_password`
 
 ## Tests
 
@@ -49,11 +38,8 @@ python tests/run_all.py settings --jobs 4
 python tests/run_all.py accounts --jobs 4
 ```
 
-## Attribution & License
+## Architecture & Attribution
 
-MIT License. Gateway source from `niyouqianma/workbuddy2api-hub` (MIT, see `docs/upstream/LICENSE-gateway`)
-and portal source from `superarmor998/Workbuddy2API-Hub-Portal` (MIT). See [NOTICE](NOTICE),
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [UPSTREAM_BASE.md](UPSTREAM_BASE.md)
-for exact base commits, local patches and third-party license notices.
+Routing and security design (including the per-start random `X-Suite-Internal-Hop` token preventing proxy recursion and the per-request gateway state reset): see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-Use only in environments and with accounts you are authorized to operate.
+MIT License. Gateway code from `niyouqianma/workbuddy2api-hub` (v2.9.7, MIT) and portal code from `superarmor998/Workbuddy2API-Hub-Portal` (MIT). See [UPSTREAM_BASE.md](UPSTREAM_BASE.md), [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

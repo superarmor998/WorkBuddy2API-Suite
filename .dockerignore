@@ -19,5 +19,6 @@ subbridge-data/
 tests/
 docs/
 assets/
+gateway/
 _ops/
 .DS_Store

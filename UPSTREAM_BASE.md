@@ -1,83 +1,75 @@
 # 融合基线与本地补丁清单（UPSTREAM_BASE）
 
-本仓库不是简单把两个压缩包放在一起，而是基于下面两个明确基线做的源码级融合，并修复了
-两侧之间实测存在的接口/字段缝隙。后续同步上游代码时，请按本清单核对补丁是否需要重放。
+本仓库由两个开源项目融合为**单进程、单端口**的一体化产品。本文件记录精确基线与所有本地改动，供后续追踪上游使用。
 
 ## 1. 基线版本
 
-| 来源 | 仓库 | 基线 commit | 说明 |
+| 来源 | 仓库 | 基线 commit / 状态 | 许可证 |
 |---|---|---|---|
-| 网关（数据面） | https://github.com/niyouqianma/workbuddy2api-hub | `680b7031442a3c7b1e5cca764486390d1fd4bf1a` | release v2.9.7（2026-12-31） |
-| 门户（控制面） | https://github.com/superarmor998/Workbuddy2API-Hub-Portal | `47fa87c`（融合前工作树，含 `run.py` / Dockerfile 等增量） | 门户 v0.1.0 → 融合版 `wbportal` 1.0.0 |
+| 网关（数据面 + 原生面板） | https://github.com/niyouqianma/workbuddy2api-hub | `680b7031442a3c7b1e5cca764486390d1fd4bf1a`（release v2.9.7，上游 README 注明为 `ardeyouxipianyi/workbuddy2api-hub` 原作者继续维护版本） | MIT（原文 `docs/upstream/LICENSE-gateway`） |
+| 门户（控制面 + 用户前台） | https://github.com/superarmor998/Workbuddy2API-Hub-Portal | v0.1.0 源码状态（融合前 commit `47fa87c` 工作树） | MIT（Copyright (c) 2026 superarmor998） |
 
-## 2. 目录映射
+## 2. 目录映射与单进程原则
 
-| 原位置 | 本仓库位置 | 说明 |
+| 内容 | 位置 | 说明 |
 |---|---|---|
-| 上游 `backend/`、`frontend/`、`gateway/`、`tools/`、`docs/`、`tests/` 等 | 同名根目录 | 原样保留，保证上游测试与构建路径不变 |
-| 上游 `README.md` / `README_EN.md` / `AGENTS.md` / `LICENSE` | `docs/upstream/`（LICENSE 为 `docs/upstream/LICENSE-gateway`） | 原文归档备查 |
-| 上游 `Dockerfile` | `Dockerfile.gateway` | 纯网关镜像构建文件，未改内容 |
-| 上游 `docker-compose.yml` | `docker-compose.gateway-only.yml` | 纯网关 compose，未改内容 |
-| 门户 `wbportal/` 包、`run.py`、`VERSION`、`config.example.json` | `portal/` | 门户源码包，含 `portal/wbportal/web/` 前端 |
-| 本仓库新增 | `suite/`、`Dockerfile`、`Dockerfile.portal`、`docker-compose.yml`、`docker-compose.split.yml`、`config/`、`VERSION`、`start-suite.*` | 一体化编排层与默认部署入口 |
+| 网关 Python 后端 | `backend/` | 上游原目录 + 新增 `wb_embedded.py`（同进程运行时加载器，不开 socket）与 `wb_management_*.py` 集成补丁 |
+| 网关原生前端 | `frontend/dashboard.html`、`frontend/web/` | 上游原文件，未改动 |
+| 网关 Go 源码 | `gateway/` | 保留在仓库中供上游同步参考；单进程一体化运行使用进程内 Python 引擎，**不在一体化镜像内编译 Go 二进制，也不启动独立 Go 网关进程** |
+| 门户包与前端 | `portal/wbportal/`、`portal/run.py` | `wbportal` 包 36 个模块 + 原生 JS 前端；根目录唯一入口为 `run.py`（门户 `portal/run.py` 保留作源码参考，非主入口） |
+| 单进程融合层 | `suite/` | `config.py`（单端口统一配置）、`bootstrap.py`（密钥与门户配置装配）、`app.py`（唯一 HTTP 服务与路由分发）、`healthcheck.py` |
+| 唯一构建与编排 | `Dockerfile`、`docker-compose.yml` | **仓库根目录只有这两个部署文件**，只有单阶段 Python 镜像、只有一个服务、只映射一个端口 8090；无 split/双容器编排 |
+| 上游文档与原始配置归档 | `docs/upstream/` | 原 README、AGENTS、LICENSE、原始 CI 工作流、原 `docker-compose.yml`（存于 `docs/upstream/deploy/docker-compose.yml`） |
 
-## 3. 网关侧补丁（`backend/`）
+## 3. 网关侧改动（`backend/`）
 
-### 3.1 `wb_management_settings.py`
-- `panel_options(app)` 返回值新增 `account_pool`（镜像 `wb_settings.pool_separation_enabled`）。
-  - 原因：门户 `GatewayClient.channel_config("workbuddy")` 读取 `account_pool`，上游原本无此键。
-- `apply_options` 在 `pool_separation_enabled` 分支中同步回写 `reply["account_pool"]`，并新增
-  `account_pool` 入参处理（支持布尔或带 `enabled` / `pool_separation_enabled` 键的对象），
-  落盘到同一 `pool_separation_enabled` 开关。
-  - 原因：门户 `save_channel_config("workbuddy", ...)` 提交 `account_pool`，上游原本静默忽略。
+### 3.1 新增 `wb_embedded.py`
+- `EmbeddedGatewayRuntime`：在当前 Python 进程内设置 `sys.path` 与 `WB_GATEWAY_ENGINE=python`，
+  调用 `wb_proxy._parse_cli_args()`（传入 `--host 127.0.0.1`、`--accounts-dir`、`--usage-dir`、`--panel-password`）、
+  `wb_proxy._apply_cli_overrides(args)` 与 `wb_proxy._bootstrap_runtime(args)`，然后执行 `wb_workers.configure(...)`。
+- **不调用** `_serve_forever` / `_serve_forever_python` / `wb_gateway_manager.Manager`，因此不创建独立 HTTP 端口、不启动网关子进程。
+- `stop()` 依次停 `DEVICE_TOKEN_FEEDER`、`_stop_wizard_writers()`（调度器与刷新任务）、`wb_workers.stop()`、
+  `wb_gateway_supervisor._close_storage(wb)`，保证主进程退出码 0 干净退出。
 
-### 3.2 `wb_management_http.py`
-- `_get_accounts(query)` 鉴权由仅 `self._authorized()` 改为 `self._panel_ok() or self._authorized()`。
-  - 原因：上游 `do_GET` 已对 `_is_panel_route` 校验 `_panel_ok()`，但 `_get_accounts` 里再调
-    `_authorized()` 只认 API Key，导致门户只带 `X-Panel-Token` 请求 `/accounts` 收到 401。
-- `/accounts` 响应新增顶层 `realm`（与请求 realm 或 `app.CURRENT_REALM` 一致）和 `models` 列表
-  （由新增的静态方法 `_account_catalog_models(realm)` 从 `wb_http_models._all_models_payload`
-  提取去重后的文本模型 `{"id": ..., "scope": "text"}`，异常时降级为空列表不阻断账号接口）。
-  - 原因：门户 `model_sources.py` 从快照读 `snapshot["realm"]` 和 `snapshot["models"]`，上游原本不返回。
+### 3.2 `wb_management_settings.py`
+- `panel_options(app)` 返回新增 `account_pool`（镜像 `wb_settings.pool_separation_enabled`）。
+- `apply_options` 中 `pool_separation_enabled` 分支同步回写 `reply["account_pool"]`，新增 `account_pool` 入参分支
+  （布尔或带 `enabled`/`pool_separation_enabled` 的对象），落盘到同一开关。
 
-## 4. 门户侧补丁（`portal/wbportal/`）
+### 3.3 `wb_management_http.py`
+- `_get_accounts` 鉴权改为 `self._panel_ok() or self._authorized()`（支持纯面板令牌，原代码 `_authorized()` 把纯面板令牌请求 401）。
+- 响应新增 `realm` 与 `models`（由新增 `_account_catalog_models` 从 `wb_http_models._all_models_payload` 提取并按 realm 去重）。
+
+## 4. 门户侧改动（`portal/wbportal/`）
 
 ### 4.1 `gateway.py`
-- `channel_config("workbuddy")` 的 `account_pool` 改为
-  `settings.get("account_pool", settings.get("pool_separation_enabled", False))`，
-  避免布尔 `False` 被 `or {}` 变成空字典。
-- 账号 `scope` 解析增加 `poolScope` 回退（上游 `Account.public()` 输出 camelCase `poolScope`）。
-- `unified_models` 保存后读回比较按 key 小写归一化（上游 `_clean_unified_models` 会把 key 转小写）。
-- `save_unified_models(mapping)` 除写 `unified_models` 外同时写 `unified_models_enabled: True`，
-  并校验开关为 True 且映射读回一致。
-  - 原因：上游统一模型层默认关闭，只写映射不开开关不生效。
-- `_raw` 构造 opener 时，对回环/私网目标 URL 增加 `urllib.request.ProxyHandler({})`
-  （辅助函数 `_bypass_system_proxy(url)`）。
-  - 原因：在开启系统代理（Windows `ProxyEnable=1` 且 `ProxyOverride` 为空）的主机上，`urllib`
-    会把发往 `127.0.0.1` 的控制面请求发给代理，导致门户同步/写 Key 全部报 502。
+- `account_pool` 读回兼容 `pool_separation_enabled` 且不把布尔 `False` 转 `{}`。
+- 账号 `scope` 兼容 `poolScope`。
+- `unified_models` 读回 key 小写归一比较；`save_unified_models` 同步写 `unified_models_enabled: True` 并校验开关开启。
+- `gateway.realm` 支持 `raccoon`（同步 `config.py` 与 `gateway_admin.py` 白名单）。
+- `_bypass_system_proxy(url)`：回环/私网地址在 `_raw` 的 opener 中显式 `urllib.request.ProxyHandler({})`，防止本机回环请求被系统代理截走。
+- `_raw` 在环境变量 `WB_SUITE_HOP_TOKEN` 非空时自动附加 `X-Suite-Internal-Hop: <token>` 请求头，供统一端口分发识别内部管理请求。
 
-### 4.2 `service.py`
-- `_sync_models` 中模型入候选集的条件由 `configured and model_id in selected_set` 改为
-  `not selected_set or model_id in selected_set`。
-  - 原因：上游 `filter_models_by_selection` 对空选择/未保存选择的语义是「不限制」，
-    `/v1/models` 已经做过筛选；旧条件在 `configured=False` 时把整份目录丢弃成 0 个。
+### 4.2 `proxy.py`
+- 导入 `os`；在 `forward_headers = _forward_request_headers(...)` 后注入 `X-Suite-Internal-Hop: <WB_SUITE_HOP_TOKEN>`，
+  标记这是门户自计量代理的内部回源（防止同端口 `/v1` 请求再次被路由回代理造成递归）。
+- `_forward_request_headers` 原有的请求头白名单保证客户端自带的 `X-Suite-Internal-Hop` 不被透传。
 
-### 4.3 `config.py` 与 `gateway_admin.py`
-- `gateway.realm` 白名单增加 `raccoon`（上游 Key `realm` 支持 `intl/cn/codearts/raccoon/""`）。
-- `DEFAULTS["site_name"]` / `smtp.from_name` 默认品牌改为 `WorkBuddy2API-Suite`。
+### 4.3 `service.py`
+- `_sync_models` 只在 `selected_set` 非空时再与网关勾选交集（网关未保存勾选时不再把目录过滤成 0 个）。
 
-### 4.4 `run.py` 与包版本
-- `portal/run.py` 为标准库启动入口：`--config` / `--check` / `--version` / `--host` / `--port`，
-  相对路径相对配置文件目录解析，正确组装 `Store` / `Mailer` / `GatewayClient` / `Portal` 与后台同步线程。
-- 版本统一为 `1.0.0`（根 `VERSION`、`portal/VERSION`、`wbportal/__init__.py`、`suite/__init__.py`）。
+### 4.4 `config.py` 与 `__init__.py`、版本文件
+- 默认站点名 `WorkBuddy2API-Suite`、默认发件名 `WorkBuddy2API-Suite`。
+- 版本统一为 `1.0.0`（根 `VERSION`、`portal/VERSION`、`portal/wbportal/__init__.py`、`suite/__init__.py`）。
 
-## 5. 编排与部署决策记录
+### 4.5 `web/app.js` 与 `web/app.css`
+- `ADMIN_NAV` 新增 `{ id: 'gw-console', label: '网关控制台' }`，`viewAdmin` 分发新增 `adminGatewayConsole()`。
+- 该视图把 `/dashboard` 以同源 `<iframe class="gw-console-frame">` 内嵌在运营后台页面中，样式使用 `app.css` 中的
+  `.gw-console-wrap` / `.gw-console-bar` / `.gw-console-frame`（遵守门户 CSP `style-src 'self'`，不用内联 `style=""`）。
 
-- 默认引擎 `WB_GATEWAY_ENGINE=python`（可切 `go` / `hybrid`，一体化镜像内已编译 `wb-gateway` 与 `wb-tls-bridge`）。
-- 默认用量模式 `usage_mode=portal`（门户自计量代理在门户 8090 转发 `/v1/*` 到内网网关并记账）：
-  - 原因：上游 `wb_upgrade.py` 新装会默认把主账本转换为 `ledger.sqlite3` 并将 `usage.jsonl` 归档，
-    若门户 tail `usage.jsonl` 会漏账；`portal` 自计量模式完全不依赖账本文件格式，且对外只暴露一个
-    8090 端口同时提供 UI 与 API。切 `file` / `sqlite` / `http` 时改 `SUITE_USAGE_MODE` 即可。
-- 容器内**不设置** `WB_DOCKER_UPGRADE=1`：一体化镜像升级通过重建/拉取镜像完成，避免上游容器内自更新
-  逻辑覆盖文件树后与门户版本错位。
-- 宿主机数据目录用 `./runtime` 挂载到容器 `/data`：避免覆盖上游仓库自带的 `./data/`（内有三份 `README.txt`）。
+## 5. 关键运行决策
+
+- **Python 引擎内嵌**：网关原生调度、代理池与上游转发代码全部进程内运行。对外出站 TLS 指纹由网关 `auto` 模式在缺少
+  uTLS 桥二进制时自动回退到 Python/OpenSSL（网关日志 `outbound_tls.last_route=python`，功能可用）。
+- **容器内不启用自更新**：一体化镜像升级统一通过重新 `docker build` / 拉代码重建完成。
+- **宿主机持久化目录 `./runtime`** 映射容器 `/data`，不覆盖上游仓库自带的 `./data/`（内有三份 `README.txt`）。

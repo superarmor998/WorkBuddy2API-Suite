@@ -20,6 +20,7 @@ import http.client
 import ipaddress
 import json
 import logging
+import os
 import re
 import ssl
 import threading
@@ -336,6 +337,9 @@ class GatewayClient(object):
         # urllib 会把 127.0.0.1 请求也发给外部代理，造成控制面全部 502。
         if _bypass_system_proxy(url):
             handlers.insert(0, urllib.request.ProxyHandler({}))
+        hop = os.environ.get("WB_SUITE_HOP_TOKEN")
+        if hop:
+            request.add_header("X-Suite-Internal-Hop", hop)
         opener = urllib.request.build_opener(*handlers)
         try:
             with opener.open(request, timeout=timeout or self.timeout) as response:
