@@ -35,3 +35,8 @@ docker compose build && docker compose up -d
 ## 不入库内容
 
 `.env`、`accounts/`、`usage/`、`portal-data/` 均在 `.gitignore` 内，禁止提交账号凭证、数据库或密钥文件。
+
+## 自研打包边界
+
+- Releases 程序包必须由本项目自研脚本 `packaging/` 生成（`builder.py` / `prepare_python_runtime.py` / `launcher/`），**不得改回调用上游 `release/release_tools.py` 或 `release/windows_clean.py`**。
+- 上游 `release/` 目录保持纯原版不改动；打包完整性检查统一走 `packaging/check_sources.py`（动态扫描，不维护 `portable.txt`）。

@@ -81,16 +81,16 @@
 
 ## 📦 程序包与镜像下载（Releases / Packages，与上游形式一致）
 
-### 1. GitHub Releases 绿色程序包
+### 1. GitHub Releases 程序包（自研打包体系生成）
 
-前往 **[Releases 最新版页面](https://github.com/superarmor998/WorkBuddy2API-Suite/releases/latest)** 下载（由 GitHub Actions 调用**上游原版打包脚本** `release/release_tools.py` 与 `release/windows_clean.py` 生成，并用包内运行时实测启动通过）：
+前往 **[Releases 最新版页面](https://github.com/superarmor998/WorkBuddy2API-Suite/releases/latest)** 下载。全部程序包由本项目**自研打包脚本（`packaging/` 目录）**生成，**不调用上游打包脚本**：使用自研 `builder.py` 动态收集代码、自研运行时裁剪脚本固定并校验 Python 运行时、自研 Go 源码编译 `WorkBuddy2API-Suite.exe` 启动器，并在 CI 里解包用包内 Python 实机启动验证通过（本地发布前也完整实测过包内运行时与 exe 启动）。详见 [docs/PACKAGING.md](docs/PACKAGING.md)。
 
 | 程序包文件 | 说明 | 用法 |
 |---|---|---|
-| `WorkBuddy2API-windows-x64-v*.zip` | **Windows 整合版**（与上游同名规则） | 解压后双击 `WorkBuddy2API.exe`，内置精简 CPython 3.12 运行时、Go 网关与 uTLS 桥，开箱运行无需装环境 |
-| `workbuddy2api-hub-v*.zip` | **上游同款绿色便携包**（`wb-proxy/` 目录结构） | 含 `python/python.exe` 运行时与 5 平台桥二进制，解压后运行 `start-wb-proxy.bat` / `start-wb-proxy.sh` |
-| `workbuddy2api-suite-docker-v*.zip` | **Docker 一键部署包**（含完整 `modules/` 与补丁后的前端） | 解压进入目录执行 `cp .env.example .env && docker compose up -d --build` |
-| `SHA256SUMS` | 全部程序包的 SHA-256 校验清单 | `sha256sum -c SHA256SUMS` 校验下载完整性 |
+| `WorkBuddy2API-Suite-windows-x64-v*.zip` | **Windows 自包含绿色包（推荐）**：根目录直接就是自研 exe 启动器、内置精简 Python 3.12、预编译桥/网关与完整模块 | 解压到独立目录，双击 `WorkBuddy2API-Suite.exe`（自动开浏览器）或 `start-suite.bat` |
+| `WorkBuddy2API-Suite-portable-v*.zip` | **跨平台便携包**：`WorkBuddy2API-Suite/` 干净目录布局，含 5 平台桥/网关二进制与 Docker 文件 | Linux/macOS 执行 `./start-suite.sh`，或直接 `docker compose up -d --build` |
+| `WorkBuddy2API-Suite-docker-v*.zip` | **Docker 一键部署包**（轻量，仅含部署必需文件与完整模块） | 解压后执行 `cp .env.example .env && docker compose up -d --build` |
+| `SHA256SUMS` | 全部程序包的 SHA-256 校验清单 | `sha256sum -c SHA256SUMS` |
 
 ### 2. GitHub Packages（GHCR Docker 镜像包）
 

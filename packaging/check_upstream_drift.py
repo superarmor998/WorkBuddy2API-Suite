@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""只读巡检上游最新 Release tag 并与本仓库 UPSTREAM_BASE.md 记录的基线 commit 对照。"""
+"""只读巡检上游最新 Release tag 并与 UPSTREAM_BASE.md 记录的基线 commit 对照（不修改任何文件）。"""
 import json
 import os
 import re

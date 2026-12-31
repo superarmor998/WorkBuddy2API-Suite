@@ -109,7 +109,7 @@
 
 | # | 可借鉴要点（证据出处） | 本项目取舍 |
 |---|---|---|
-| P1 | **发布输入固定版本 + 强校验 sha256 + 可复现构建**（`astral-sh/python-build-standalone` 在 `portable_runtime.py` 中被锁死为 `cpython-3.12.15+20261003` 及固定 `RUNTIME_SHA256`；`release_tools.py` 固定 `DEFAULT_EPOCH`） | **沿用并加护栏**：保留上游运行时锁定；新增 `release/check_suite_packaging.py` 并接入普通 CI、Release gate 与每日定时维护工作流——本次开发时它**当场抓到新加的 `scheduler.py` 未登记进 `portable.txt`**（漏登会导致绿色包运行时缺模块报错），现已补登并通过自检 |
+| P1 | **发布输入固定版本 + 强校验 sha256 + 可复现构建**（`astral-sh/python-build-standalone` 在 `portable_runtime.py` 中被锁死为 `cpython-3.12.15+20261003` 及固定 `RUNTIME_SHA256`；`release_tools.py` 固定 `DEFAULT_EPOCH`） | **升级为完全自研打包体系**：早期版本复用上游打包器时曾靠静态清单抓到过新模块漏登，现已彻底改为自研 `packaging/builder.py` 动态扫描收集文件（不再依赖 `portable.txt` 清单）、自研 `prepare_python_runtime.py` 固定版本 + SHA-256 校验运行时、自研 `packaging/launcher/main.go` 编译桌面启动器，并由 `packaging/check_sources.py` 在 CI 与每日定时维护中持续校验 |
 
 ---
 
