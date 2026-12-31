@@ -154,7 +154,8 @@ def main():
             st, _, hdrs, html = http_req(port, "GET", "/")
             check(st == 200 and "panelPwdInput" in html and 'id="modNavGroup"' in html
                   and 'data-next-tab="modUsers"' in html and "/module-assets/panel-ext.js" in html
-                  and "/module-assets/user-ext.js" in html and 'href="/portal"' not in html,
+                  and 'id="modPanelLogoutBtn"' in html and "/module-assets/user-ext.js" in html
+                  and 'href="/portal"' not in html,
                   "基座原生 dashboard.html 直接内嵌「用户与运营」导航分组，无 /portal 跳转")
 
             st, _, ch, js = http_req(port, "GET", "/module-assets/panel-ext.js")

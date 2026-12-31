@@ -13,7 +13,7 @@
 
 **以上游 `workbuddy2api-hub` 为唯一基座，把你的门户业务模块同时集成出「管理端页签」和「用户端自助工作台」，跑在同一个进程、同一个端口、同一套原生紫色视觉体系里。**
 
-- **管理端**：打开 `/` 用基座面板密码登录 → 进入上游原版紫色 `dashboard.html`，左侧多了「用户与运营」4 个原生页签（用户管理、模型广场、套餐与兑换、运营后台）。
+- **管理端**：打开 `/` 用基座面板密码登录 → 进入上游原版紫色 `dashboard.html`，左侧多了「用户与运营」4 个原生页签（用户管理、模型广场、套餐与兑换、运营后台），左下角「关闭网关」上方新增了原生「退出登录」按钮（清除面板令牌并返回登录框）。
 - **用户端**：打开 `/`（未登录状态下）的原生登录卡片里就有「**我是用户 · 邮箱登录 / 注册**」入口；点击后在同一张登录卡里切换为邮箱注册/登录（收邮箱验证码），登录成功直接在当前页面展开**用户自助工作台**（总览、我的 Key、模型广场、用量明细、套餐与兑换、账户中心）。
 - **没有任何独立跳转站、没有 iframe、没有双进程多端口**：用户端和管理端都在基座 `8788` 端口的 `/` 文档里渲染，界面使用上游原生的 CSS 变量与组件样式。
 
@@ -42,7 +42,7 @@
 
 | 角色 | 入口地址 | 登录凭据 | 看到什么 |
 |---|---|---|---|
-| **网关管理员** | `http://<host>:8788/` | 基座面板口令（上游默认 `admin`） | 上游原版紫色面板全部 11 个原生页签 + 新增「用户与运营」4 个管理页签（同一会话，不二次登录） |
+| **网关管理员** | `http://<host>:8788/` | 基座面板口令（上游默认 `admin`） | 上游原版紫色面板全部 11 个原生页签 + 新增「用户与运营」4 个管理页签（同一会话，不二次登录）；左下角「退出登录」退出面板 |
 | **终端用户（客户）** | `http://<host>:8788/`（点登录卡上的「我是用户 · 邮箱登录 / 注册」），或收藏直达 `http://<host>:8788/?user=1` | 用户自己的邮箱 + 密码 + 邮箱验证码（独立用户会话 Cookie） | 原生紫色「用户中心」工作台：总览、我的 Key、模型广场、用量明细、套餐与兑换、账户中心 |
 | **程序调用方** | `http://<host>:8788/v1` | 用户工作台自助获取的 `sk-wb-` Key | **100% 基座原生推理数据面**（OpenAI Chat/Responses、Anthropic Messages 等） |
 
@@ -207,7 +207,7 @@ start-wb-proxy.bat      # Windows
   - `wbportal/`：门户业务模块包（纯 Python 业务层，无独立 `web/` 目录）；
   - `tests/`：单元测试与端到端冒烟测试。
 - **基座改动仅 4 处**（详见 [UPSTREAM_BASE.md](UPSTREAM_BASE.md)）：
-  1. `frontend/dashboard.html`：插入侧栏「用户与运营」按钮组与 `panel-ext.css` / `panel-ext.js` / `user-ext.js` 三行引用；
+  1. `frontend/dashboard.html`：插入侧栏「用户与运营」按钮组、左下角「退出登录」按钮，以及 `panel-ext.css` / `panel-ext.js` / `user-ext.js` 引用；
   2. `backend/wb_proxy.py`：`_GATEWAY_MODULE_READY` 后加可选挂钩 `_install_optional_modules()`（无 `modules/` 时等同纯上游）；
   3. `backend/wb_management_settings.py`、`backend/wb_management_http.py`：`account_pool` 映射与 `_get_accounts` 小补丁；
   4. `Dockerfile`（上游原版 + 一行 `COPY modules/` + Go 构建 `ARG GOPROXY`）与 `docker-compose.yml`（上游单服务加 `portal-data` 卷和模块环境变量）。`docker-entrypoint.sh` 未改。

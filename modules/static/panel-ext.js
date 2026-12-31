@@ -504,4 +504,25 @@
   }
 
   installRouterHooks();
+
+  // 管理员退出登录：复用基座原生 panelClearToken / panelNeedsLogin 清令牌并弹回登录闸门
+  window.modPanelLogout = function () {
+    try { if (typeof window.panelClearToken === 'function') window.panelClearToken(); } catch (e) {}
+    hideModPages();
+    document.querySelectorAll('.main-page').forEach(el => el.classList.remove('active'));
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('tab');
+      url.searchParams.delete('group');
+      history.replaceState(null, '', url.toString());
+    } catch (e) {}
+    try { if (typeof window.panelNeedsLogin === 'function') window.panelNeedsLogin(); } catch (e) {}
+    const gate = document.getElementById('panelGate');
+    if (gate) gate.style.display = 'flex';
+    const inp = document.getElementById('panelPwdInput');
+    if (inp) {
+      inp.disabled = false;
+      inp.value = '';
+    }
+  };
 })();

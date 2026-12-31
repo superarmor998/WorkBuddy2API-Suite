@@ -25,7 +25,7 @@
 ## 3. 基座文件的本地改动明细（最小且明确）
 
 ### 3.1 `frontend/dashboard.html`（源文件直接集成）
-1. `<head>` 末尾加入 `<link rel="stylesheet" href="/module-assets/panel-ext.css">`。
+1. `<head>` 末尾加入 `<link rel="stylesheet" href="/module-assets/panel-ext.css">`，侧栏底栏 `.next-sidebar-foot` 在「关闭网关」上方新增 `id="modPanelLogoutBtn"` 的「退出登录」按钮（调用 `modPanelLogout`）。
 2. 左侧 `#nextNav` 导航树中插入 `<div class="next-nav-group" id="modNavGroup">`（4 个 `.next-nav-item` 按钮，`data-next-tab="modUsers|modModels|modPlans|modOps"`，`onclick="nextGo(...)"`，内联 SVG 与上游一致）。
 3. `</body>` 前加入 `<script src="/module-assets/panel-ext.js"></script>`。
 - 上游原始 `NEXT_META`、页面容器与逻辑未改；上游所有原有页签仍走原生代码。
