@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import hmac
 import logging
 import os
 import sys
@@ -135,79 +136,116 @@ def _admin_user():
     return u
 
 
-def _dispatch_admin_api(handler, method, path):
-    # 通过上游基座自身的面板令牌校验（X-Panel-Token）
-    if not handler._panel_ok():
-        _send_json(handler, 401, {"ok": False, "error": "unauthorized",
-                                  "message": "请先登录基座面板"})
-        return
-    if not _READY.wait(timeout=20):
-        _send_json(handler, 503, {
-            "ok": False, "error": "modules_starting",
-            "message": ("功能模块初始化失败：" + _BOOT_ERROR) if _BOOT_ERROR
-                       else "功能模块正在启动，请稍后重试"})
-        return
-
-    try:
-        payload = _read_json_body(handler)
-        if not isinstance(payload, dict):
-            payload = {"value": payload}
-    except Exception as exc:
-        _send_json(handler, 400, {"ok": False, "message": "请求体不是合法 JSON：%s" % exc})
-        return
-
-    from wbportal.api import ROUTES, PortalError
-    from wbportal.gateway import GatewayError
-
-    match = None
+def _find_module_route(method, path):
+    from wbportal.api import ROUTES
     for route_method, pattern, handler_name, auth in ROUTES:
         if route_method != method:
             continue
         found = pattern.match(path)
         if found:
-            match = (handler_name, auth, found.groupdict())
-            break
-    if match is None:
-        _send_json(handler, 404, {"ok": False, "error": "not_found", "message": "模块接口不存在"})
-        return
-    handler_name, auth, groups = match
-    if auth != "admin":
-        _send_json(handler, 403, {"ok": False, "error": "forbidden",
-                                  "message": "面板会话仅开放管理模块接口"})
-        return
+            return (handler_name, auth, found.groupdict())
+    return None
 
-    # 路径参数做基础 URL 解码
-    clean_groups = {k: urllib.parse.unquote(str(v)) for k, v in groups.items()}
-    user = _admin_user()
-    peer = str((handler.client_address or ("",))[0] or "")
-    ctx = {
-        "payload": payload,
-        "query": urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path or "").query),
-        "user": user,
-        "token": "",
-        "token_digest": "",
-        "session": {},
-        "csrf": "",
-        "ip": peer,
-        "ua": str(handler.headers.get("User-Agent") or "")[:200],
-        "headers": handler.headers,
-        "panel_authenticated": True,  # 服务端内部标记：已通过基座 _panel_ok()
-    }
 
-    api_obj = _API_OBJ
+def is_module_api_path(method, path):
+    if path == "/api/admin" or path.startswith("/api/admin/"):
+        return True
+    if not path.startswith("/api/") or path.startswith("/api/external"):
+        return False
+    found = _find_module_route("GET" if method == "HEAD" else method, path)
+    return bool(found and found[1] != "admin")
+
+
+def _cookie_value(headers, name):
+    raw = str(headers.get("Cookie") or "")
+    for part in raw.split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == name:
+            return v.strip()
+    return ""
+
+
+def _csrf_ok(headers, session):
+    supplied = str(headers.get("X-CSRF-Token") or "")
+    expected = str((session or {}).get("csrf") or "")
+    if not supplied or not expected:
+        return False
     try:
-        result = getattr(api_obj, handler_name)(ctx, **clean_groups)
-        if not isinstance(result, tuple) or len(result) < 2:
-            _send_json(handler, 500, {"ok": False, "message": "模块接口返回非 JSON 内容"})
-            return
-        status, body = result[0], result[1]
-        extra_headers = result[2] if len(result) >= 3 and isinstance(result[2], list) else []
-        if isinstance(body, (bytes, bytearray)) or not isinstance(body, (dict, list)):
-            _send_json(handler, 400, {"ok": False, "message": "该接口不支持面板内嵌调用"})
-            return
-        extra_headers = [(n, v) for n, v in extra_headers
-                         if str(n).lower() not in ("content-type", "content-length", "set-cookie", "connection")]
-        _send_json(handler, int(status), body, extra_headers=extra_headers)
+        return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+    except (UnicodeError, TypeError):
+        return False
+
+
+def _origin_ok(headers, origin):
+    supplied = str(headers.get("Origin") or "").strip()
+    if not supplied:
+        site = str(headers.get("Sec-Fetch-Site") or "").strip().lower()
+        return site in ("", "same-origin", "none")
+    return supplied.rstrip("/") == (origin or "").rstrip("/")
+
+
+def _emit_result(handler, method, result):
+    """把模块路由方法返回的 (status, body[, headers]) 写成一次标准 HTTP 响应。"""
+    if not isinstance(result, tuple) or len(result) < 2:
+        _send_json(handler, 500, {"ok": False, "message": "模块接口返回非 JSON 内容"})
+        return
+    status, body = int(result[0]), result[1]
+    extra_headers = result[2] if len(result) >= 3 and isinstance(result[2], list) else []
+    clean_headers = []
+    location = None
+    for n, v in extra_headers:
+        ln = str(n).lower()
+        if ln in ("content-type", "content-length", "connection"):
+            continue
+        if ln == "location":
+            location = str(v)
+            continue
+        clean_headers.append((n, v))
+    # 302/303 跳转（如支付回跳）
+    if 300 <= status < 400 and location:
+        handler.send_response(status)
+        handler.send_header("Location", location)
+        handler.send_header("Content-Length", "0")
+        handler.send_header("Cache-Control", "no-store")
+        for n, v in clean_headers:
+            handler.send_header(str(n), str(v))
+        handler.end_headers()
+        handler.wfile.flush()
+        return
+    if isinstance(body, (bytes, bytearray)) or not isinstance(body, (dict, list)):
+        _send_json(handler, 400, {"ok": False, "message": "该接口不支持页面内调用"})
+        return
+    # HEAD 与 GET 同路径但少写 body
+    body_bytes = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json; charset=utf-8")
+    handler.send_header("Content-Length", str(len(body_bytes)))
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("X-Content-Type-Options", "nosniff")
+    if status >= 500:
+        handler.send_header("Connection", "close")
+        handler.close_connection = True
+    for n, v in clean_headers:
+        handler.send_header(str(n), str(v))
+    handler.end_headers()
+    try:
+        if method != "HEAD" and handler.command != "HEAD":
+            handler.wfile.write(body_bytes)
+            handler.wfile.flush()
+    except OSError:
+        handler.close_connection = True
+
+
+def _call_module_handler(handler, method, path, handler_name, groups, ctx):
+    from wbportal.api import PortalError
+    from wbportal.gateway import GatewayError
+    clean_groups = {k: urllib.parse.unquote(str(v)) for k, v in groups.items()}
+    idem = str(handler.headers.get("Idempotency-Key") or "").strip()
+    if idem and isinstance(ctx["payload"], dict) and not ctx["payload"].get("idempotency_key"):
+        ctx["payload"]["idempotency_key"] = idem
+    try:
+        result = getattr(_API_OBJ, handler_name)(ctx, **clean_groups)
+        _emit_result(handler, method, result)
     except PortalError as exc:
         body = {"ok": False, "error": getattr(exc, "code", "bad_request"),
                 "message": getattr(exc, "message", str(exc))}
@@ -219,8 +257,120 @@ def _dispatch_admin_api(handler, method, path):
     except Exception as exc:
         import traceback
         LOG.warning("模块接口异常 %s %s：%s", method, path, exc)
+        LOG.debug("traceback:\n%s", traceback.format_exc())
         _send_json(handler, 500, {"ok": False, "error": "internal_error",
                                   "message": str(exc)[:300]})
+
+
+def _dispatch_module_api(handler, method, path):
+    is_admin_route = path == "/api/admin" or path.startswith("/api/admin/")
+    # 管理路由必须通过基座面板令牌；用户路由用模块自身的用户会话 Cookie
+    if is_admin_route and not handler._panel_ok():
+        _send_json(handler, 401, {"ok": False, "error": "unauthorized",
+                                  "message": "请先登录基座面板"})
+        return
+    if not _READY.wait(timeout=20):
+        _send_json(handler, 503, {
+            "ok": False, "error": "modules_starting",
+            "message": ("功能模块初始化失败：" + _BOOT_ERROR) if _BOOT_ERROR
+                       else "功能模块正在启动，请稍后重试"})
+        return
+
+    try:
+        payload = {} if method in ("GET", "HEAD") else _read_json_body(handler)
+        if not isinstance(payload, dict):
+            payload = {"value": payload}
+    except Exception as exc:
+        _send_json(handler, 400, {"ok": False, "message": "请求体不是合法 JSON：%s" % exc})
+        return
+
+    route_method = "GET" if method == "HEAD" else method
+    match = _find_module_route(route_method, path)
+    if match is None:
+        _send_json(handler, 404, {"ok": False, "error": "not_found", "message": "模块接口不存在"})
+        return
+    handler_name, auth, groups = match
+
+    if is_admin_route or auth == "admin":
+        if not handler._panel_ok():
+            _send_json(handler, 401, {"ok": False, "message": "请先登录基座面板"})
+            return
+        user = _admin_user()
+        peer = str((handler.client_address or ("",))[0] or "")
+        ctx = {
+            "payload": payload,
+            "query": urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path or "").query),
+            "user": user,
+            "token": "", "token_digest": "", "session": {}, "csrf": "",
+            "ip": peer, "peer": peer, "origin": "",
+            "ua": str(handler.headers.get("User-Agent") or "")[:200],
+            "headers": handler.headers,
+            "panel_authenticated": True,
+        }
+        _call_module_handler(handler, method, path, handler_name, groups, ctx)
+        return
+
+    # ---------------- 模块用户 / 公开接口（Cookie 会话） ----------------
+    # 回调通知类接口不对浏览器页面开放（防伪造回调）
+    if path.endswith("/notify"):
+        _send_json(handler, 403, {"ok": False, "message": "该接口仅限支付网关回调"})
+        return
+
+    from wbportal import security as sec_mod
+    peer = str((handler.client_address or ("",))[0] or "")
+    cfg = _API_OBJ.cfg
+    try:
+        origin = sec_mod.public_origin(cfg, handler.headers, peer)
+    except Exception:
+        origin = ""
+    try:
+        client_ip = sec_mod.client_ip(peer, handler.headers.get("X-Forwarded-For"),
+                                      getattr(_API_OBJ, "trusted_nets", None))
+    except Exception:
+        client_ip = peer
+
+    token = _cookie_value(handler.headers, "wb_portal_sid")
+    ctx = {
+        "payload": payload,
+        "query": urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path or "").query),
+        "user": None, "session": None, "csrf": "",
+        "token": token, "token_digest": "",
+        "ip": client_ip, "peer": peer, "origin": origin,
+        "ua": str(handler.headers.get("User-Agent") or "")[:200],
+        "headers": handler.headers,
+    }
+    if token and _PORTAL_OBJ is not None:
+        try:
+            resolved = _PORTAL_OBJ.session_user(token, client_ip)
+            if resolved:
+                ctx["user"] = resolved["user"]
+                ctx["session"] = resolved["session"]
+                ctx["token_digest"] = resolved.get("token_digest") or ""
+                ctx["csrf"] = resolved["session"].get("csrf") or ""
+        except Exception:
+            pass
+
+    if auth == "user" and ctx["user"] is None:
+        _send_json(handler, 401, {"ok": False, "error": "unauthorized", "message": "请先登录"})
+        return
+    if ctx["user"] and ctx["user"].get("must_change_password"):
+        allowed = ((route_method == "GET" and path == "/api/me")
+                   or path in ("/api/auth/password", "/api/auth/logout",
+                               "/api/auth/step-up/start", "/api/auth/step-up/verify"))
+        if not allowed:
+            _send_json(handler, 403, {"ok": False, "error": "password_change_required",
+                                      "message": "请先修改临时密码"})
+            return
+    if route_method in ("POST", "PATCH", "PUT", "DELETE"):
+        if ctx["user"] is not None and not _csrf_ok(handler.headers, ctx["session"]):
+            _send_json(handler, 403, {"ok": False, "error": "csrf_failed",
+                                      "message": "页面已过期，请刷新后重试"})
+            return
+        if not _origin_ok(handler.headers, origin):
+            _send_json(handler, 403, {"ok": False, "error": "bad_origin",
+                                      "message": "跨站请求被拒绝"})
+            return
+    _call_module_handler(handler, method, path, handler_name, groups, ctx)
 
 
 def _module_data_dir_cfg(port, data_dir):
@@ -411,9 +561,8 @@ def install_handler(base_handler_cls):
             if path.startswith("/module-assets/") and method in ("GET", "HEAD"):
                 _serve_static(self, path)
                 return True
-            # 只接管模块管理 API 前缀；基座自身的 /api/external/* 等完全不受影响
-            if path.startswith("/api/admin/") or path == "/api/admin":
-                _dispatch_admin_api(self, "GET" if method == "HEAD" else method, path)
+            if is_module_api_path(method, path):
+                _dispatch_module_api(self, "GET" if method == "HEAD" else method, path)
                 return True
             return False
 

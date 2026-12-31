@@ -76,7 +76,8 @@ def latest_code(d: Path, before):
         files = [p for p in d.glob("*.txt") if p.name not in before]
         files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         for p in files:
-            m = re.search(r"(\d{6})", p.read_text(encoding="utf-8", errors="replace"))
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            m = re.search(r"验证码(?:是)?[：:\s]+(\d{6})", txt) or re.search(r"(?<!\d)(\d{6})(?!\d)", txt)
             if m:
                 return m.group(1)
         time.sleep(0.4)
@@ -153,7 +154,7 @@ def main():
             st, _, hdrs, html = http_req(port, "GET", "/")
             check(st == 200 and "panelPwdInput" in html and 'id="modNavGroup"' in html
                   and 'data-next-tab="modUsers"' in html and "/module-assets/panel-ext.js" in html
-                  and 'href="/portal"' not in html,
+                  and "/module-assets/user-ext.js" in html and 'href="/portal"' not in html,
                   "基座原生 dashboard.html 直接内嵌「用户与运营」导航分组，无 /portal 跳转")
 
             st, _, ch, js = http_req(port, "GET", "/module-assets/panel-ext.js")
@@ -210,6 +211,61 @@ def main():
                     break
             kc.close()
             check(ka_ok, "单条 keep-alive 连接连续 8 个模块 API 请求响应帧全部完整合法")
+
+            # ============ 用户端自助链路（Cookie 会话，不走管理员面板令牌） ============
+            u_email = "enduser%d@test.local" % int(time.time())
+            u_pw = "TestOnly#EndUser2026"
+            bef_reg = snapshot_files(mod_data / "outbox")
+            st, rstart, _, _ = http_req(port, "POST", "/api/auth/register/start",
+                                        {"email": u_email, "password": u_pw})
+            check(st == 200 and (rstart or {}).get("ok"),
+                  "用户端公开接口 /api/auth/register/start 发注册验证码成功")
+            reg_code = latest_code(mod_data / "outbox", bef_reg)
+            st, rver, rvh, _ = http_req(port, "POST", "/api/auth/register/verify",
+                                        {"email": u_email, "code": reg_code})
+            u_cookies = [v for k, v in rvh if k.lower() == "set-cookie" and "wb_portal_sid=" in v]
+            check(st == 200 and (rver or {}).get("ok") and u_cookies,
+                  "用户端邮箱验证码注册成功并下发 HttpOnly 用户会话 Cookie" +
+                  ("" if st == 200 and (rver or {}).get("ok") else " detail=" + json.dumps({"st": st, "body": rver, "code": reg_code}, ensure_ascii=False)))
+            u_cookie = u_cookies[0].split(";", 1)[0]
+            st, ume, _, _ = http_req(port, "GET", "/api/me", headers={"Cookie": u_cookie})
+            ucsf = ((ume or {}).get("data") or {}).get("csrf") or ""
+            check(st == 200 and bool(ucsf), "用户端仅凭会话 Cookie 访问 /api/me 成功")
+
+            # CSRF / Origin 安全断言：缺 CSRF 拒绝写操作，跨站 Origin 拒绝
+            st, _, _, _ = http_req(port, "POST", "/api/keys/toggle", {"id": 1, "enabled": False},
+                                   headers={"Cookie": u_cookie})
+            check(st == 403, "用户端缺少 X-CSRF-Token 的写请求被安全拒绝（403）")
+            st, _, _, _ = http_req(port, "POST", "/api/keys/toggle", {"id": 1, "enabled": False},
+                                   headers={"Cookie": u_cookie, "X-CSRF-Token": ucsf,
+                                            "Origin": "http://evil.invalid"})
+            check(st == 403, "用户端跨站 Origin 的写请求被拒绝（403）")
+
+            # step-up 邮箱验证后自助建第二个 Key，直接调基座原生 /v1
+            bef_su = snapshot_files(mod_data / "outbox")
+            st, us_u, _, _ = http_req(port, "POST", "/api/auth/step-up/start",
+                                      {"action": "key_create"},
+                                      headers={"Cookie": u_cookie, "X-CSRF-Token": ucsf})
+            su_id = ((us_u or {}).get("data") or {}).get("id")
+            su_code = latest_code(mod_data / "outbox", bef_su)
+            st, kc_res, _, _ = http_req(port, "POST", "/api/keys/create", {
+                "name": "enduser-self-key",
+                "step_up_challenge_id": su_id, "step_up_code": su_code,
+                "idempotency_key": "ukey-%d" % int(time.time()),
+            }, headers={"Cookie": u_cookie, "X-CSRF-Token": ucsf})
+            u_key = ((kc_res or {}).get("data") or {}).get("api_key") or ""
+            check(st == 200 and u_key.startswith("sk-wb-"),
+                  "用户端自助创建 sk-wb- Key 成功" + ("" if st == 200 and u_key else " detail=" + json.dumps({"st": st, "su_id": su_id, "su_start": us_u, "body": kc_res}, ensure_ascii=False)))
+            st, um, _, _ = http_req(port, "GET", "/v1/models",
+                                    headers={"Authorization": "Bearer " + u_key}, timeout=40)
+            check(st == 200 and isinstance(um.get("data"), list),
+                  "用户端自己创建的 Key 直连基座原生 /v1/models 返回 200")
+            st, umod, _, _ = http_req(port, "GET", "/api/models", headers={"Cookie": u_cookie})
+            check(st == 200 and (umod or {}).get("ok"), "用户端模型广场接口 /api/models 返回正常")
+            st, ul, _, _ = http_req(port, "POST", "/api/auth/logout", {},
+                                    headers={"Cookie": u_cookie, "X-CSRF-Token": ucsf})
+            st2, _, _, _ = http_req(port, "GET", "/api/me", headers={"Cookie": u_cookie})
+            check(st == 200 and st2 == 401, "用户退出登录后原会话立即失效")
         except Exception:
             print("=== BASE LOG TAIL ===")
             print(log_path.read_text(encoding="utf-8", errors="replace")[-3500:])

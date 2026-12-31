@@ -57,3 +57,8 @@
     - 新增 `@route("POST", r"/api/admin/users/create", auth="admin")`（校验邮箱与密码强度，创建用户并尽力自动下发 `sk-wb-` Key 到基座）。
     - 支付 303 回跳地址保留指向 `/`（模块页签在 `/` 内，回跳回基座首页由前端按 hash 处理）。
   - 其他模块内兼容补丁（沿用）：`gateway.py`（`account_pool`/`poolScope`/`unified_models_enabled`/回环绕过系统代理）、`service.py` `_sync_models` 非空勾选过滤、`config.py`/`gateway_admin.py` `raccoon` 支持。
+
+## 5. 用户端补充集成
+
+- `modules/static/user-ext.js`：原生登录闸门 `#panelGate` 卡片内的用户登录/注册切换与同页用户工作台（总览、我的 Key、模型广场、用量明细、套餐与兑换、账户中心），书签支持 `/?user=1`。
+- `modules/bridge.py` 用户会话分发：除 `/api/admin/*`（基座 `X-Panel-Token` + `_panel_ok()`）外，对精确命中 `wbportal.api.ROUTES` 的非 admin 路由（排除 `/api/external*` 和 `*/notify` 支付回调）用模块自己的 `wb_portal_sid` Cookie 会话处理，强制非 GET 的 CSRF（`X-CSRF-Token`）与 Origin 校验并透传 `Set-Cookie`。其余路径全部回落基座 `super()`。

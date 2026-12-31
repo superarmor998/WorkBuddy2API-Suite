@@ -1,4 +1,4 @@
-# 🧩 WorkBuddy2API-Hub · 基座集成版（网关 + 用户运营模块一体化）
+# 🧩 WorkBuddy2API-Hub · 基座集成版（网关 + 管理端 + 用户端一体化）
 
 [简体中文](README.md) · [English](README_EN.md)
 
@@ -11,14 +11,11 @@
   <img alt="ci" src="https://github.com/superarmor998/WorkBuddy2API-Suite/actions/workflows/suite-tests.yml/badge.svg">
 </p>
 
-**以上游 `workbuddy2api-hub` 为唯一基座，把门户的功能模块直接写进上游原生面板（`dashboard.html`）和后端路由里，形成一个新的统一项目。**
+**以上游 `workbuddy2api-hub` 为唯一基座，把你的门户业务模块同时集成出「管理端页签」和「用户端自助工作台」，跑在同一个进程、同一个端口、同一套原生紫色视觉体系里。**
 
-> 没有 `/portal` 跳转页、没有右下角跳转按钮、没有第二套绿色界面、没有 iframe、没有二次登录。
-> 打开基座首页 `/` 就是上游原生紫色控制台，你的模块直接作为**左侧原生导航的新页签**出现在这个面板里，点一下就在当前页显示内容，URL 只是 `?tab=modUsers` 这样的页内切换。
-
-![原生面板集成效果](assets/03-native-users-after-create.png)
-
-> 上图不是另做的新页面，而是上游原版 `WorkBuddy gateway console` 面板：左侧多了「用户与运营」分组（用户管理 / 模型广场 / 套餐与兑换 / 运营后台），主区用上游原生的卡片、表格和徽标样式渲染模块数据。
+- **管理端**：打开 `/` 用基座面板密码登录 → 进入上游原版紫色 `dashboard.html`，左侧多了「用户与运营」4 个原生页签（用户管理、模型广场、套餐与兑换、运营后台）。
+- **用户端**：打开 `/`（未登录状态下）的原生登录卡片里就有「**我是用户 · 邮箱登录 / 注册**」入口；点击后在同一张登录卡里切换为邮箱注册/登录（收邮箱验证码），登录成功直接在当前页面展开**用户自助工作台**（总览、我的 Key、模型广场、用量明细、套餐与兑换、账户中心）。
+- **没有任何独立跳转站、没有 iframe、没有双进程多端口**：用户端和管理端都在基座 `8788` 端口的 `/` 文档里渲染，界面使用上游原生的 CSS 变量与组件样式。
 
 > **风险提示**：上游网关 README 明确提示官方对非官方客户端有拦截风险。本项目仅供协议学习与个人自用，优先使用官方客户端，勿用主账号、勿共享或转售。只导入你本人拥有处置权的账号。
 
@@ -26,11 +23,12 @@
 
 ## 📑 目录
 
-- [基座保留什么，集成加了什么](#-基座保留什么集成加了什么)
-- [新增的原生页签功能](#-新增的原生页签功能)
+- [基座、管理端、用户端怎么共存](#-基座管理端用户端怎么共存)
+- [用户端页面（新增）](#-用户端页面)
+- [管理端新增的原生页签](#-管理端新增的原生页签)
 - [快速开始](#-快速开始)
-- [登录与口令说明](#-登录与口令说明)
-- [架构与集成实现细节](#-架构与集成实现细节)
+- [账号与密码/验证码在哪查](#-账号与密码验证码在哪查)
+- [架构与安全设计](#-架构与安全设计)
 - [界面预览](#-界面预览)
 - [配置项](#-配置项)
 - [仓库改动范围](#-仓库改动范围)
@@ -40,39 +38,52 @@
 
 ---
 
-## 🧭 基座保留什么，集成加了什么
+## 🧭 基座、管理端、用户端怎么共存
 
-| 维度 | 处理方式 |
-|---|---|
-| **启动链与入口** | 100% 上游原版：容器内原版 `docker-entrypoint.sh` → `wb_upgrade.py` → `wb_proxy.py`；本地用上游原版 `start-wb-proxy.bat` / `start-wb-proxy.sh` 直接启动，模块自动加载 |
-| **端口与进程** | 同一个基座进程、同一个端口（默认 **8788**）。没有额外监听的 HTTP 服务 |
-| **首页与前端** | 首页 `/` 直接就是上游原版 `frontend/dashboard.html`。我们只是在这个 HTML 源码里加了：① 侧栏「用户与运营」分组按钮（4 个）② 自己的 `panel-ext.css` 和 `panel-ext.js` 引用。上游原有 11 个页签代码一行没改 |
-| **模块界面渲染** | 在 `dashboard.html` 自己的内容容器里新增 4 个 `.main-page` 容器，由扩展 JS 渲染；复用上游的 CSS 变量和 `.card` / `table` / `.badge` / `button` 组件类 |
-| **登录与会话** | **复用基座面板会话**：你在原生面板登录一次拿到 `X-Panel-Token`，模块集成页请求 `/api/admin/*` 时携带这个令牌，后端通过基座自身的 `_panel_ok()` 校验后直接处理，无需任何二次登录 |
-| **数据面 `/v1/*`** | **完全由基座原生处理**（OpenAI Chat/Responses、Anthropic Messages 等），模块绝不拦截 `/v1` |
-| **模块业务后端** | `modules/wbportal/` 提供用户、套餐、兑换码、支付渠道、公告、审计等业务层与 SQLite 存储（独立数据目录 `portal-data/`，不混进基座 `accounts/`） |
-| **与基座数据联动** | 模块签发的 `sk-wb-` Key 自动写入基座 `api_keys`（用户直接调基座原生 `/v1`）；模型目录从基座同步；用量通过 `usage.source="http"` 从基座 `/usage/recent` 归集 |
+| 角色 | 入口地址 | 登录凭据 | 看到什么 |
+|---|---|---|---|
+| **网关管理员** | `http://<host>:8788/` | 基座面板口令（上游默认 `admin`） | 上游原版紫色面板全部 11 个原生页签 + 新增「用户与运营」4 个管理页签（同一会话，不二次登录） |
+| **终端用户（客户）** | `http://<host>:8788/`（点登录卡上的「我是用户 · 邮箱登录 / 注册」），或收藏直达 `http://<host>:8788/?user=1` | 用户自己的邮箱 + 密码 + 邮箱验证码（独立用户会话 Cookie） | 原生紫色「用户中心」工作台：总览、我的 Key、模型广场、用量明细、套餐与兑换、账户中心 |
+| **程序调用方** | `http://<host>:8788/v1` | 用户工作台自助获取的 `sk-wb-` Key | **100% 基座原生推理数据面**（OpenAI Chat/Responses、Anthropic Messages 等） |
+
+基座自身的启动方式、账号池目录 `./accounts`、用量目录 `./usage`、`uTLS` 指纹桥、原生 `dashboard.html` 全部保留上游形态。
 
 ---
 
-## ✨ 新增的原生页签功能
+## 👤 用户端页面
 
-在原生侧栏「核心运行」下方新增的「用户与运营」分组里：
+用户端不是另开一个项目或另开一个端口，而是直接挂在基座原生登录闸门（`#panelGate`）里：
 
-| 页签 | 标签 ID | 具体能力 |
+1. **登录卡双角色切换**：未登录访问 `/` 时，上游登录框底部多了一颗「我是用户 · 邮箱登录 / 注册」按钮。点它就在原卡片里切换成「邮箱登录 / 注册新账号」两个标签，也可以一键「返回面板管理员登录」。
+2. **邮箱注册**：填邮箱、设密码（可填邀请码）→ 点「发送注册验证码」→ 输 6 位邮箱码 → 「完成注册并进入用户中心」。注册成功直接登录，并**一次性展示明文 `sk-wb-` 初始 Key**（带「复制 Key」和「我已保存，收起」按钮）。
+3. **邮箱登录**：填邮箱 + 密码 → 点「获取邮箱验证码」（可信回环来源按模块安全策略可免验证码直登，外网来源发 6 位验证码）→ 输码登录。
+4. **登录后的用户工作台（6 个板块）**：
+   - **总览**：当前套餐、Key 数量、账户邮箱、接口 Base URL 展示与一键复制、curl 接入示例；
+   - **我的 Key**：自助新建多把 `sk-wb-` Key（邮箱二次验证后创建并同步基座 `api_keys`）、补开默认主 Key、启停 Key；
+   - **模型广场**：按当前用户套餐档位过滤后的可用模型目录（推理/视觉/工具徽标、上下文长度、复制模型 ID、复制 Base URL）；
+   - **用量明细**：本月请求数、积分消耗、Token 统计、最近调用记录与按模型汇总；
+   - **套餐与兑换**：输入兑换码立即充值积分/兑换权益、查看可购买套餐与产品、下单与查看我的订单；
+   - **账户中心**：查看账户资料、修改登录密码（当前密码 + 邮箱二次验证，改完自动退出重登）、退出登录。
+5. **会话安全**：登录态使用模块原生 `HttpOnly`、`SameSite=Lax` 会话 Cookie（`wb_portal_sid`）；所有用户写请求强制校验 `X-CSRF-Token` 与 `Origin`/`Sec-Fetch-Site`（缺令牌返回 403、跨站 Origin 返回 403，均已写入冒烟断言）；退出登录后服务端会话立即作废。
+
+---
+
+## 🛠️ 管理端新增的原生页签
+
+管理员用基座面板密码登录 `/` 后，左侧「用户与运营」分组提供：
+
+| 页签 | 标签 ID | 功能 |
 |---|---|---|
-| **用户管理** | `modUsers` | 门户用户总数/停用数/模型开放数统计；表单新建用户（自动生成并下发 `sk-wb-` Key 到基座 `api_keys`）；列表内下拉修改套餐（free/plus/pro/ultra）、启用/停用账号、重置密码 |
-| **模型广场** | `modModels` | 基座模型同步到门户后的列表（能力徽标：推理/视觉/工具、上下文长度）；在线改模型档位、开放或隐藏；搜索过滤；一键「从基座重新同步模型目录」 |
-| **套餐与兑换** | `modPlans` | 4 个套餐卡片在线改月度额度与并发限制；积分兑换码批量生成（生成结果明文一次性展示供复制）与启用/停用管理 |
-| **运营后台** | `modOps` | 基座管理面连接状态、基座号池就绪账号统计、本月请求与用户指标；一键「立即同步用量」；站点公告发布与上线下线；最近审计日志列表 |
-
-基座自身原有的总览、账号、接入、模型目录、用量、自动化任务、媒体、路由调度、设置、日志等页签全部保持上游原生功能。后端模块 `wbportal` 完整的用户、邀请、支付对接、渠道、备份等底层能力也都在模块包里，需要更多页签时可以直接在同一套 `panel-ext.js` 模式里继续挂。
+| **用户管理** | `modUsers` | 用户统计、表单新建用户（自动下发 Key 到基座）、下拉改套餐（free/plus/pro/ultra）、启用/停用、重置密码 |
+| **模型广场** | `modModels` | 基座同步模型列表、在线改模型档位、开放/隐藏、关键词过滤、一键从基座重新同步 |
+| **套餐与兑换** | `modPlans` | 套餐月度额度与并发在线编辑、积分兑换码批量生成（明文一次性展示）与启停 |
+| **运营后台** | `modOps` | 基座管理面连接状态、号池就绪账号统计、立即同步用量、公告发布与上下线、审计日志 |
 
 ---
 
 ## 🚀 快速开始
 
-### 方式一：Docker Compose（上游基座 Dockerfile，一条命令）
+### 方式一：Docker Compose（一条命令）
 
 ```bash
 git clone https://github.com/superarmor998/WorkBuddy2API-Suite.git
@@ -81,195 +92,160 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-构建完只有一个容器（compose 服务名 `wb-proxy`），只暴露一个端口（默认 `8788`）：
+部署后只有一个容器、一个对外端口（默认 `8788`）：
 
-- **统一控制台入口（基座首页）**：`http://127.0.0.1:8788/`
-- **登录后在左侧直接点击新页签**：「用户管理」「模型广场」「套餐与兑换」「运营后台」（也可以直接访问书签 `http://127.0.0.1:8788/?tab=modUsers`）
-- **模型 API Base URL**：`http://127.0.0.1:8788/v1`（直接用模块给用户签发或写入基座的 `sk-wb-` Key 调用）
+- 统一地址：`http://127.0.0.1:8788/`（管理员登录面板密码 / 用户点「我是用户」进用户中心）
+- 用户端书签直达（自动弹出用户登录卡或恢复已登录用户工作台）：`http://127.0.0.1:8788/?user=1`
+- 模型 API Base URL：`http://127.0.0.1:8788/v1`
 
 ### 方式二：本地直接跑上游启动脚本（无需 Docker）
 
 ```bash
-# Windows：双击上游原版脚本
-start-wb-proxy.bat
-
-# Linux / macOS
-./start-wb-proxy.sh
-
-# 或直接调上游启动器
-python -X utf8 backend/wb_upgrade.py --accounts-dir ./accounts --usage-dir ./usage
+start-wb-proxy.bat      # Windows
+./start-wb-proxy.sh     # Linux / macOS
+# 或：python -X utf8 backend/wb_upgrade.py --accounts-dir ./accounts --usage-dir ./usage
 ```
 
-启动后访问 `http://127.0.0.1:8788/` 即可。模块在 `wb_proxy.py` 里挂钩自动加载，模块独立数据默认放在 `./portal-data/`。
+模块随 `wb_proxy.py` 自动挂载，模块独立数据库默认在 `./portal-data/portal.db`。
+
+### 导入模型账号
+
+管理员登录 `http://127.0.0.1:8788/`（面板密码）在原生「账号」页导入你自己的 WorkBuddy 账号（与纯上游完全相同）。模型目录会自动同步到模块并出现在用户端「模型广场」。
 
 ---
 
-## 🔑 登录与口令说明
+## 🔑 账号与密码/验证码在哪查
 
-### 面板怎么登录
-
-登录的就是**基座原生面板口令**（`/` 输入框），模块集成页与上游原生页完全共用这一个登录。
-
-- 上游面板默认口令是 **`admin`**（如果 `.env` 里指定了密码或面板里改过，以新密码为准）。
-- **改了基座面板密码后的唯一注意项**：把 `.env` 里的 `WB_PANEL_PASSWORD` 改成同样的新密码并执行 `docker compose up -d`。因为模块后台需要凭面板口令连接基座去写 `api_keys`、同步模型和拉用量（不改的话集成页本身仍可浏览，但后台调用基座接口会报 401）。
-
-### 模块自身的内部管理员（一般不用你手动登录）
-
-模块数据库内部会建一个承载审计归属的管理员记录：
-
-- 邮箱：`.env` 里 `WB_MODULE_ADMIN_EMAIL`（默认 `admin@portal.local`）；
-- 密码：`.env` 里 `WB_MODULE_ADMIN_PASSWORD`；留空则自动生成并写到 `portal-data/bootstrap-admin.txt`（Docker 部署在宿主机 `./portal-data/bootstrap-admin.txt`）；
-- 因为面板的集成页直接认基座 `X-Panel-Token`，**你正常用基座面板密码登录后就能直接管理全部模块，不用管这个内部管理员密码**，也不用收邮箱验证码登录。
+| 项目 | 默认 / 获取方式 |
+|---|---|
+| **基座面板密码**（管理员登录） | 上游默认 `admin`；若改过，查 `.env` 的 `WB_PANEL_PASSWORD` 或面板内设置的新密码 |
+| **模块后台连接基座的密码** | `.env` 的 `WB_PANEL_PASSWORD`：**改了面板密码务必同步改成新值并 `docker compose up -d`**，否则后台同步 Key/模型会收到基座 401 |
+| **用户注册/登录/二次验证的邮箱验证码** | 生产环境请在 `.env` 配 `WB_MODULE_SMTP_BACKEND=smtp` 及 SMTP 参数发给用户邮箱；默认 `file` 模式下写在宿主机 `./portal-data/outbox/*.txt` 里（查看最新文件即可拿到 6 位码） |
+| **模块内置管理员记录** | 邮箱 `WB_MODULE_ADMIN_EMAIL`（默认 `admin@portal.local`），密码在 `WB_MODULE_ADMIN_PASSWORD` 或自动生成的 `portal-data/bootstrap-admin.txt`。管理员正常使用基座面板令牌管理即可，一般无需直接登录它 |
 
 ---
 
-## 🏗️ 架构与集成实现细节
+## 🏗️ 架构与安全设计
 
 ```
-浏览器访问 http://host:8788/
-  │
-  ▼
-基座进程（上游 wb_proxy.py，GatewayServer 监听 :8788）
-  Handler = ModuleGatewayHandler（继承上游 Handler）
-    ├─ GET /                         → super().do_GET() 上游原版 dashboard.html（里面含我们的侧栏分组与 script 标签）
-    ├─ GET /module-assets/panel-ext.js|.css → 模块静态扩展资源
-    ├─ 任意 /api/admin/*             → bridge._dispatch_admin_api()
-    │      1. self._panel_ok() 验证基座原生 X-Panel-Token
-    │      2. 读完请求体 JSON
-    │      3. 在 wbportal.api.ROUTES 匹配路由（只放行 auth=="admin"）
-    │      4. 直接在 Python 进程内调用 getattr(api_obj, handler_name)(ctx, **groups)
-    │      5. 一次写出标准 JSON 响应
-    ├─ /v1/*、/settings、/accounts、/panel/*、/health 等
-    │                                → 全部 super().do_*() 基座原生处理
-    └─ 模块后台 daemon 线程           → Store(SQLite) / Portal / GatewayClient(回环127.0.0.1:8788)
-                                         · 先创建 Api（装备份门禁）再启动后台循环
-                                         · 下发 Key 到基座 /settings/save（upsert）
-                                         · 同步模型 /v1/models，拉取用量 /usage/recent
+同一个基座进程：wb_proxy.py（默认 Python 引擎，监听 8788）
+  └─ Handler = ModuleGatewayHandler（继承基座 Handler）
+       ├─ `/`（未登录）  → 上游原版 dashboard.html（含 4 行新增：管理扩展 CSS/JS、用户端 user-ext.js）
+       │                    user-ext.js 在原生登录闸门卡 #panelGate 里加「我是用户」入口与用户工作台
+       ├─ `/`（管理员登录）→ 上游原生 dashboard.html + panel-ext.js 的「用户与运营」原生页签
+       ├─ `/module-assets/*` → 返回 modules/static/ 下的 JS/CSS 扩展资源
+       ├─ `/api/admin/*`     → 管理路由：先过基座 _panel_ok()（X-Panel-Token）
+       │                       再直接 Python 调用 wbportal.Api 中 auth=="admin" 的路由方法
+       ├─ 其它模块路由 /api/auth/*、/api/keys、/api/me、/api/models、/api/usage、/api/payment/* 等
+       │                    → 只在匹配 wbportal.api.ROUTES 且非 admin/非回调时接管
+       │                    → 用模块 Cookie（wb_portal_sid）解析会话，严格校验 CSRF 与 Origin
+       │                    → 直接在 Python 进程内调用模块路由方法（读取完整 body、Set-Cookie 原样透传）
+       └─ 其余一切（/v1/*、/settings、/accounts、/panel/*、/health、/api/external/*）
+                            → 100% super().do_*() 交给基座原生 Handler，模块绝不拦截 /v1
 ```
 
-### 前端融合是怎么做到的（非 iframe、非跳转）
-
-上游原生页签切换函数 `switchMainTab` 内部写死了 11 个页面元素的数组，因此扩展脚本采用**运行时函数包装**：
-- `panel-ext.js` 在页面加载后包装全局 `nextGo` 和 `switchMainTab`：
-  - 传进来的是 `modUsers` / `modModels` / `modPlans` / `modOps` 四个新 tab 之一 → 点亮我们自己的 `.main-page` 容器、渲染模块页面、更新上游顶栏标题与 URL `?tab=...`；
-  - 传进来的是任何上游原有 tab → 先隐藏我们的容器，再原样调用上游原函数。
-- 上游原生轮询或脚本调用 `switchMainTab('overview')` 时同样会被正确还原，不会残留两套内容叠加。
-
-### 后端为什么直接调 Python 方法
-
-模块接口不转发 HTTP、也不劫持底层 socket：
-- 外层就是基座真实的 `BaseHTTPRequestHandler` 实例，`_send_json` 一次 `send_response` + 一次写 body，`Content-Length` 精确；
-- 进来先完整读走 `Content-Length` 字节请求体，keep-alive 连接上绝无残留字节；
-- 模块方法返回 `(status, payload_dict)` 直接 `json.dumps` 输出，行为与后端函数调用完全等价。
-
-完整设计与踩坑记录见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+- **路由零抢占原则**：模块只在路径精确命中 `wbportal.api.ROUTES` 时才接管该 `/api/...`；基座自身 `/api/external/*` 和其他所有路由一律回落 `super()`。
+- **不碰 HTTP 浅实例**：模块接口在真实的基座请求线程里直接调用 `wbportal` 方法，拿到返回字典后一次写标准 JSON 响应，`Content-Length` 精确、支持 keep-alive。
+- **管理员与用户权限完全隔离**：管理员走 `X-Panel-Token`（基座面板令牌）；用户走独立的 `wb_portal_sid` HttpOnly Cookie + 会话 CSRF 令牌。管理员 token 不能冒用普通用户接口（用户接口的 `ctx["user"]` 只从模块用户会话 Cookie 解析，管理员分支仅作用于 `/api/admin/*`）。
 
 ---
 
 ## 🖥️ 界面预览
 
-以下截图取自 127.0.0.1 上的 Docker 部署（基座容器端口 8788，宿主机映射 18088）。截图时测试机上的网关账号令牌本身已失效停用（账号行显示异常是账号自身状态），模型与模块功能均正常工作。
+以下截图均来自 127.0.0.1 上的真实 Docker 容器（单端口 18088 映射容器 8788）。用户注册与重登均真实完成了收码与建会话（页面 JS `pageerror = 0`）。
 
-### 1. 基座原生首页（左侧已带「用户与运营」分组，无跳转按钮）
+### A. 用户端全流程（从原生登录卡进去）
 
-![原生首页集成](assets/01-native-home-integrated-sidebar.png)
+| 原生登录卡新增用户入口 | 用户登录卡 | 用户注册卡（填表） |
+|---|---|---|
+| ![登录卡入口](assets/08-native-gate-with-user-entry.png) | ![用户登录卡](assets/09-user-login-card.png) | ![用户注册卡](assets/10-user-register-card.png) |
 
-### 2. 同页点击「用户管理」与表单实测创建用户
+| 注册成功直达用户总览（明文 Key 提示） | 我的 Key | 模型广场（按套餐过滤） |
+|---|---|---|
+| ![用户总览](assets/11-user-overview-with-key.png) | ![用户 Key](assets/12-user-keys.png) | ![用户模型广场](assets/13-user-models.png) |
 
-| 进入用户管理页签 | 页面表单创建 `demo_user@example.com` 成功入列表 |
-|---|---|
-| ![用户管理](assets/02-native-users-tab.png) | ![创建用户成功](assets/03-native-users-after-create.png) |
+| 用量明细 | 套餐与兑换 | 退出后从用户卡重新登录成功 |
+|---|---|---|
+| ![用户用量](assets/14-user-usage.png) | ![用户套餐](assets/15-user-billing.png) | ![用户重登成功](assets/17-user-relogin-ok.png) |
 
-### 3. 「模型广场」页签（同套紫色原生样式）
+### B. 管理端原生面板集成效果
 
-![模型广场页签](assets/04-native-models-tab.png)
+| 基座原生首页（侧栏含「用户与运营」分组，无跳转按钮） | 原生页签「用户管理」（可表单建号） | 原生页签「模型广场」 |
+|---|---|---|
+| ![基座首页](assets/01-native-home-integrated-sidebar.png) | ![管理用户](assets/03-native-users-after-create.png) | ![管理模型](assets/04-native-models-tab.png) |
 
-### 4. 「套餐与兑换」与「运营后台」页签
-
-| 套餐与兑换 | 运营后台 |
-|---|---|
-| ![套餐与兑换](assets/05-native-plans-tab.png) | ![运营后台](assets/06-native-ops-tab.png) |
-
-### 5. 切回上游原生「模型目录」页签完全不受影响
-
-![上游原生模型目录不受影响](assets/07-native-upstream-model-catalog-unaffected.png)
+| 套餐与兑换 | 运营后台 | 切回上游原生模型目录（无干扰） |
+|---|---|---|
+| ![管理套餐](assets/05-native-plans-tab.png) | ![管理运营](assets/06-native-ops-tab.png) | ![上游原生模型目录](assets/07-native-upstream-model-catalog-unaffected.png) |
 
 ---
 
 ## ⚙️ 配置项
 
-完整环境变量说明见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。`.env` 核心几项：
+完整说明见 [docs/CONFIGURATION.md](docs/CONFIGURATION.md)。核心 `.env`：
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
-| `PUBLISH_PORT` | `8788` | 基座对外端口（容器内固定基座 8788） |
-| `WB_GATEWAY_ENGINE` | `python` | 基座引擎；模块挂在 Python `Handler` 上，需保持 `python`（`go` 引擎原生对外时不挂模块） |
-| `WB_PANEL_PASSWORD` | 空（模块按 `admin` 连） | 基座面板口令，用于模块后台连接基座下发 Key、同步模型和用量 |
-| `WB_MODULE_DATA_DIR` | `/app/modules-data` | 模块 SQLite、备份、outbox 目录（Compose 映射 `./portal-data`） |
-| `WB_MODULE_ADMIN_EMAIL` | `admin@portal.local` | 模块内部管理员账号记录邮箱 |
-| `WB_MODULE_ADMIN_PASSWORD` | 空（自动生成） | 模块内部管理员密码（自动生成时看 `portal-data/bootstrap-admin.txt`） |
-| `WB_MODULE_SMTP_BACKEND` | `file` | 模块发信后端；`file` 把发给模块用户的邮件写到 `portal-data/outbox/*.txt` |
-| `GOPROXY` | `https://proxy.golang.org,direct` | Docker 构建 Go 依赖代理（国内建议 `https://goproxy.cn,direct`） |
+| `PUBLISH_PORT` | `8788` | 基座对外端口（容器内固定 8788） |
+| `WB_GATEWAY_ENGINE` | `python` | 必须保持 `python` 以启用进程内模块挂载 |
+| `WB_PANEL_PASSWORD` | 空（按 `admin` 连） | 基座面板口令（模块后台下发 Key/同步模型用） |
+| `WB_MODULE_DATA_DIR` | `/app/modules-data` | 模块 SQLite、备份、outbox 目录（映射宿主机 `./portal-data`） |
+| `WB_MODULE_SMTP_BACKEND` | `file` | 给用户发验证码的通道：`file`（写 `portal-data/outbox`）或 `smtp` |
+| `WB_MODULE_SMTP_HOST` / `_PORT` / `_TLS` / `_USER` / `_FROM` | — | 选 `smtp` 时的发件服务器配置 |
+| `WB_PORTAL_SMTP_PASSWORD` | 空 | SMTP 授权码 |
+| `WB_MODULE_PUBLIC_URL` | 空（按 Host 自动推导） | 若使用固定域名访问建议填入如 `https://api.example.com`（模块按它校验 Origin 和 Cookie Secure） |
+| `GOPROXY` | `https://proxy.golang.org,direct` | Go 构建代理（国内可用 `https://goproxy.cn,direct`） |
 
 ---
 
 ## 🗂️ 仓库改动范围
 
-相比上游 `workbuddy2api-hub`，这个项目只加了以下内容、改了四处基座文件：
-
-- **新增 `modules/`**（核心集成与业务模块）：
-  - `bridge.py`：基座 `Handler` 子类、面板令牌鉴权后的模块 `/api/admin/*` Python 路由分发、模块后台初始化线程；
-  - `static/panel-ext.js` 与 `panel-ext.css`：4 个原生页签的界面渲染与交互；
-  - `wbportal/`：门户业务模块包（36 个 Python 模块，含存储、权限、支付、套餐、邀请等；**不含独立 `web/` 前端**）；
+- **新增 `modules/`**：
+  - `bridge.py`：基座 `Handler` 子类与后台初始化（管理令牌鉴权分发 + 用户 Cookie 会话分发，直接 Python 调用模块路由）；
+  - `static/panel-ext.js` + `panel-ext.css`：管理端 4 个原生页签 + 用户端通用样式；
+  - `static/user-ext.js`：用户端自助门户（原生登录闸门卡入口 + 同页紫皮工作台）；
+  - `wbportal/`：门户业务模块包（纯 Python 业务层，无独立 `web/` 目录）；
   - `tests/`：单元测试与端到端冒烟测试。
-- **基座文件只改了 4 处**（明细见 [UPSTREAM_BASE.md](UPSTREAM_BASE.md)）：
-  1. `frontend/dashboard.html`：加了侧栏「用户与运营」按钮分组 + CSS/JS 两个引用标签；
-  2. `backend/wb_proxy.py`：文件末尾 `_GATEWAY_MODULE_READY` 后加了约 20 行可选挂钩 `_install_optional_modules()`（找不到 `modules/` 时与纯上游无异）；
-  3. `backend/wb_management_settings.py` 与 `backend/wb_management_http.py`：`account_pool` 兼容映射与 `_get_accounts` 返回字段小补丁（供模块渠道接口兼容）；
-  4. `Dockerfile` 与 `docker-compose.yml`：`Dockerfile` 是上游原版加一行 `COPY modules/` 和构建加速 `ARG GOPROXY`；`docker-compose.yml` 仍是上游单服务 `wb-proxy`，加了模块数据卷和 `WB_MODULE_*` 环境变量。`docker-entrypoint.sh` 与根目录上游启动脚本未改。
-
-如果把 `modules/` 删掉或设 `WB_SUITE_SKIP_MODULES=1` 并还原 `dashboard.html` 的 3 行标签，就是纯上游网关。
+- **基座改动仅 4 处**（详见 [UPSTREAM_BASE.md](UPSTREAM_BASE.md)）：
+  1. `frontend/dashboard.html`：插入侧栏「用户与运营」按钮组与 `panel-ext.css` / `panel-ext.js` / `user-ext.js` 三行引用；
+  2. `backend/wb_proxy.py`：`_GATEWAY_MODULE_READY` 后加可选挂钩 `_install_optional_modules()`（无 `modules/` 时等同纯上游）；
+  3. `backend/wb_management_settings.py`、`backend/wb_management_http.py`：`account_pool` 映射与 `_get_accounts` 小补丁；
+  4. `Dockerfile`（上游原版 + 一行 `COPY modules/` + Go 构建 `ARG GOPROXY`）与 `docker-compose.yml`（上游单服务加 `portal-data` 卷和模块环境变量）。`docker-entrypoint.sh` 未改。
 
 ---
 
 ## ✅ 测试与 CI
 
 ```bash
-# 模块桥接配置单测
 python -m unittest modules.tests.test_bridge -v
-
-# 端到端冒烟（启动上游原版 wb_upgrade.py）
 python -X utf8 modules/tests/smoke_module_mount.py
-
-# 上游基座回归测试
 python tests/run_all.py settings --jobs 4
 python tests/run_all.py accounts --jobs 4
 ```
 
-实测覆盖：
-
-- 本地冒烟 **12 项断言全 PASS**：基座原生 `dashboard.html` 含内嵌分组且无 `/portal` 跳转；扩展 JS/CSS 正常返回；基座 `/api/external/*` 不被模块抢；无面板令牌调 `/api/admin/users` 401；仅凭基座 `X-Panel-Token` 返回 200（免二次登录）；新建用户自动下发 Key 写入基座 `api_keys`；面板令牌修改套餐成功；同一 keep-alive 连接 8 个请求响应帧全部合法；无 `closed database`；停机端口释放。
-- 浏览器实测（Playwright）：在原生面板左侧依次点击 4 个新页签、填写「新建用户」表单提交创建 `demo_user@example.com` 并确认出现在用户列表、切换回上游「模型目录」验证无干扰，全程页面 JS `pageerror` 为 0。
-- 上游回归：`settings` 10 项、`accounts` 7 项 0 failed 0 skipped；GitHub Actions `suite-tests` 自动运行上述全部测试。
+本版本冒烟 **21 项断言全 PASS**：
+- 管理侧：基座原生 HTML 含集成页签无跳转；未带 `X-Panel-Token` 401 / 带面板令牌 200；新建用户并自动下发 Key 到基座 `api_keys`；改套餐成功；keep-alive 连续请求帧合法；
+- **用户侧（Cookie 会话，不带管理员令牌）**：公开注册发码 → 邮箱验证码注册成功拿 `HttpOnly` Cookie → `/api/me` 200；**缺 CSRF 写请求 403、跨站 Origin 写请求 403**；step-up 邮箱验证后用户自助建 `sk-wb-` Key → **用户自己的 Key 直连基座原生 `/v1/models` 返回 200** → 模型广场 `/api/models` 正常 → 退出登录后原 Cookie 立即变 401；
+- 全程无 `closed database` 异常，停机端口释放。上游回归 `settings` 10 项、`accounts` 7 项 0 failed 0 skipped。
 
 ---
 
 ## 📌 已知边界
 
-- **引擎要求 `python`**：进程内模块挂在 Python `wb_proxy.Handler` 上，`WB_GATEWAY_ENGINE` 默认 `python`。切到纯 `go` 对外引擎时基座正常跑，但模块接口与页签数据不可用。
-- **模块用量归集有约 1 分钟延迟**：模块按 `usage.poll_seconds`（默认 60s）从基座 `/usage/recent` 拉用量。用户模型调用鉴权和执行都在基座 `/v1`（实时生效），只是模块侧的用户积分汇总延迟最多约一分钟（也可在「运营后台」手动点「立即同步用量」）。
-- **模块管理接口鉴权即基座面板令牌**：模块 `/api/admin/*` 只接受基座面板管理员 `X-Panel-Token`（通过后调用模块 `auth=="admin"` 的路由，模块内部管理员标记由此代表管理员权限）。模块普通的终端用户自助 API（例如 `/api/keys`）不在此面板路由下暴露；给终端用户下发 Key 由管理员在「用户管理」里建号自动下发，或结合模块底层接口进一步扩展。
-- **两套存储独立**：基座账号与网关用量在 `accounts/`、`usage/`（与上游一致），模块用户/套餐/订单在 `./portal-data/portal.db`。备份时请分别备份（模块页有 SQLite 备份管理接口 `/api/admin/backups` 可用）。
+- **引擎要求 `python`**（默认已配好）；纯 `go` 对外引擎下模块不挂载。
+- **模块用量归集有约 1 分钟延迟**：模型调用本身在基座 `/v1` 实时执行，用户端「用量明细」从基座 `/usage/recent` 按 `usage.poll_seconds`（默认 60s）归集。
+- **邮件通道生产要切 `smtp`**：默认 `file` 模式方便无 SMTP 环境开箱测试（验证码写服务器 `outbox` 目录）；对外给真实用户用前在 `.env` 配好 SMTP 并设置固定 `WB_MODULE_PUBLIC_URL`。
+- **存储分库**：基座数据在 `accounts/`、`usage/`，模块用户/订单数据在 `portal-data/`（SQLite `portal.db`），备份请一并覆盖。
 
 ---
 
 ## 🔗 上游同步与许可证
 
-- 基座上游：`https://github.com/niyouqianma/workbuddy2api-hub`（commit `680b7031442a3c7b1e5cca764486390d1fd4bf1a`，v2.9.7，MIT；上游 README 注明为 `ardeyouxipianyi/workbuddy2api-hub` 原作者维护版本）。上游 LICENSE 与 README 存于 `docs/upstream/`。
-- 模块业务来源：`https://github.com/superarmor998/Workbuddy2API-Hub-Portal`（v0.1.0 业务模块 `wbportal`，MIT）。
-- 同步上游网关的步骤与三方 diff 清单见 [docs/UPSTREAM_SYNC.md](docs/UPSTREAM_SYNC.md)。
+- 基座上游：`https://github.com/niyouqianma/workbuddy2api-hub`（commit `680b7031442a3c7b1e5cca764486390d1fd4bf1a`，v2.9.7，MIT）。上游 LICENSE/README 存于 `docs/upstream/`。
+- 业务模块来源：`https://github.com/superarmor998/Workbuddy2API-Hub-Portal`（MIT）。
+- 同步步骤见 [docs/UPSTREAM_SYNC.md](docs/UPSTREAM_SYNC.md) 与 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 - 本仓库以 [MIT](LICENSE) 开源；第三方声明见 [NOTICE](NOTICE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## ⚠️ 免责声明
 
-本软件仅供个人学习、协议研究与本人合法处置范围内的环境使用。非官方客户端接口存在风控与封禁风险，请勿使用主账号、勿共享或转售。支付对接代码接入真实资金前请自行评估合规与安全。因使用产生的后果由使用者自行承担。
+本软件仅供个人学习、协议研究与本人合法处置范围内的环境使用。非官方客户端接口存在风控与封禁风险，请勿使用主账号、勿共享或转售。支付对接代码接入真实资金前请自行评估合规与安全。

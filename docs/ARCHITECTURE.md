@@ -67,6 +67,19 @@
 
 ## 5. 业务数据闭环
 
+## 5. 用户端页面集成与鉴权
+
+- 用户端不独立部署、不跳外部页面：
+  - 静态脚本 `/module-assets/user-ext.js` 随 `dashboard.html` 加载；
+  - 未登录访问 `/` 时，在原生登录闸门 `#panelGate` 的卡片内追加「我是用户 · 邮箱登录 / 注册」按钮（保存原卡片子节点引用并隐藏，可一键无损还原）；
+  - 用户在原卡片内完成邮箱注册（`register/start` → `register/verify`）或登录（`/api/auth/login` → `/api/auth/login/verify`，可信内网免 OTP 分支兼容处理）；
+  - 拿到服务端签发的 `wb_portal_sid`（HttpOnly、SameSite=Lax）会话 Cookie 后，`user-ext.js` 隐藏 `#panelGate` 并在当前文档挂载 `position:fixed; z-index:590` 的紫皮用户工作台（使用上游 `--panel` / `--line` / `--accent` 变量和 `.card` / `.badge` 类），含总览、我的 Key、模型广场、用量明细、套餐与兑换、账户中心 6 个视图。书签 `/?user=1` 可直接进入。
+- 桥接用户会话安全规则（与模块原生 `_dispatch_request` 对齐）：
+  - 用户 `ctx["user"]` 只从 `wb_portal_sid` Cookie 调 `portal.session_user(token, ip)` 解析，绝不信任请求头里的用户 ID；
+  - `auth=="user"` 路由要求已登录（401）；非 GET 且已登录的请求强制 `X-CSRF-Token` 与 `session["csrf"]` 做 `hmac.compare_digest` 比对（失败 403）；
+  - 非 GET 强制 Origin 与 `security.public_origin` 一致（无 Origin 时回退校验 `Sec-Fetch-Site` 为同源/无跨站）；
+  - 支付回调 `/api/payment/*/notify` 不对页面请求开放；登录/注册响应返回的 `Set-Cookie` 通过 `extra_headers` 原样写出给浏览器。
+
 - **用户与 Key**：在「用户管理」页新建用户或重置密码，模块写入自己的 SQLite `portal.db`，同时调用基座 `/settings/save`（`deleted_api_key_ids` 始终为数组，upsert 不冲掉其它 Key）把用户的 `sk-wb-` Key 同步到基座 `api_keys`。用户直接用 `http://<基座地址>:8788/v1` + `sk-wb-` Key 调用基座原生推理。
 - **模型目录**：模块「模型广场」从基座 `/v1/models`（服务 Key）与 `/agents/model-selection` 同步；管理员在集成页里改档位/上下架会写入门户模型表；「从基座重新同步」调用 `sync_models(force=True)` + `sync_quotas`。
 - **用量归集**：模块 `usage.source="http"` 定期从基座 `/usage/recent` 拉取各 Key 调用记录累计积分；也可在「运营后台」页点「立即同步用量」触发即时拉取。
