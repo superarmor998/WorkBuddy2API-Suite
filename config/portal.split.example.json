@@ -1,0 +1,46 @@
+{
+  "site_name": "WorkBuddy2API-Suite",
+  "site_tagline": "网关 + 门户一体化：一个 Key，连接你的模型工作流",
+  "listen_host": "0.0.0.0",
+  "listen_port": 8090,
+  "public_url": "",
+  "allowed_hosts": ["127.0.0.1", "localhost"],
+  "trusted_proxies": ["127.0.0.1", "::1", "172.16.0.0/12", "192.168.0.0/16"],
+  "database": "/data/portal.db",
+  "gateway": {
+    "base_url": "http://gateway:8788",
+    "panel_password_env": "WB_PANEL_PASSWORD",
+    "service_key_name": "portal-service（门户自动创建）",
+    "timeout_seconds": 30,
+    "verify_tls": true,
+    "public_base_url": "http://127.0.0.1:8788/v1"
+  },
+  "public_gateway_path": "/v1",
+  "smtp": {
+    "backend": "file",
+    "from_address": "noreply@portal.local",
+    "from_name": "WorkBuddy2API-Suite",
+    "outbox_dir": "/data/outbox"
+  },
+  "security": {
+    "cookie_secure": "auto",
+    "allow_console_otp": true,
+    "allow_private_targets": true,
+    "allow_any_host": true,
+    "admin_totp_required": false
+  },
+  "models": {
+    "new_models_visible": true,
+    "enforce_visibility": true
+  },
+  "usage": {
+    "source": "file",
+    "usage_dir": "/gw-usage",
+    "usage_log": "usage.jsonl",
+    "poll_seconds": 60
+  },
+  "bootstrap": {
+    "admin_email": "admin@portal.local",
+    "admin_password_env": "WB_ADMIN_PASSWORD"
+  }
+}

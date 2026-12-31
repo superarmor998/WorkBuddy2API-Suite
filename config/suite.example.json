@@ -1,0 +1,24 @@
+{
+  "site_name": "WorkBuddy2API-Suite",
+  "site_tagline": "网关 + 门户一体化：一个 Key，连接你的模型工作流",
+  "data_dir": "./runtime",
+  "public_url": "",
+  "portal_port": 8090,
+  "gateway_port": 8788,
+  "gateway_engine": "python",
+  "usage_mode": "portal",
+  "admin": {
+    "email": "admin@portal.local",
+    "password": ""
+  },
+  "gateway": {
+    "panel_password": "",
+    "public_base_url": ""
+  },
+  "smtp": {
+    "backend": "file"
+  },
+  "models": {
+    "new_models_visible": true
+  }
+}

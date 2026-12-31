@@ -1,0 +1,145 @@
+/* 看板刷新的合并语义：撞上正在飞的那一轮时排队补跑，而不是把这次刷新丢掉。
+ *
+ * 回归背景：刷新函数早先是 `if(REFRESH_BUSY) return;`，切区域/切账号那一下如果
+ * 正好撞上 5 秒轮询在飞，这次刷新就没有下文了，只能干等下一个周期——用户看到的是
+ * "点了要过几秒才变"。这里把 dashboard.html 里的这段逻辑原样抽出来，在 Node 里
+ * 用一个可控的 refreshInner 跑一遍，钉住三条：不丢、只补跑一次、代次必须递增
+ * （在飞的那轮据此丢弃过期结果，不会把旧区域的数字画上去）。
+ *
+ * Run with Node: node tests/_test_dashboard_refresh.js
+ */
+const assert = require('assert');
+
+const html = require('./_dashboard_source.js').dashboardHtml();
+
+// Exercise the current analytics page while its first request is still pending.
+async function testAnalyticsPolling() {
+  const start = html.indexOf('let WBA_GEN = 0;');
+  const end = html.indexOf('/* ---------------- KPI', start);
+  assert.ok(start > 0 && end > start);
+  const calls = [];
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const state = {range: 'month'};
+  const api = url => { calls.push(url); return pending; };
+  const noop = () => {};
+  const factory = new Function('state', 'api', '$', 'renderKpis', 'renderSeriesMeta',
+    'drawSeries', 'drawSparks', 'renderDim', 'renderPerfFold', 'buildHeatGrid',
+    'fromLocalInputValue', 'prevSummary', 'window', 'requestAnimationFrame', 'PANEL_READY',
+    'document', 'currentMainTab', 'creditTrendPanel', html.slice(start, end) + '\nreturn loadRange;');
+  const load = factory(state, api, () => ({style: {}, value: '', setAttribute:noop}),
+    noop, noop, noop, noop, noop, noop, noop, () => 123, null, {}, cb=>cb(), true, {hidden:false}, "analytics", null);
+  const first = load(true);
+  await load(true);
+  assert.strictEqual(calls.length, 1, 'polling must not start a duplicate request');
+  release({revision: '2', core: {analytics: {}, series: {}}});
+  await first;
+  await load(true);
+  assert.strictEqual(calls.length, 2, 'polling must resume after completion');
+  assert.match(calls[1], /[?&]rev=2/);
+  state.range = 'custom';
+  await load(false);
+  await load(true);
+  assert.strictEqual(calls.length, 3, 'closed periods stop polling');
+  await load(false, true);
+  assert.match(calls[3], /[?&]refresh=1/);
+  const deliveries = [];
+  const requests = [];
+  const delayed = url => new Promise(resolve=>requests.push({url, resolve}));
+  const run = factory(state, delayed, () => ({style:{},setAttribute:noop}),
+    ()=>deliveries.push(state.analytics.id), noop,noop,noop,noop,noop,noop,
+    ()=>123,null,{},cb=>cb(),true,{hidden:false},'analytics',null);
+  const result = id => ({revision:id,core:{analytics:{id},series:{}}});
+  state.range='week';
+  const slow=run(false);
+  state.range='today';
+  const fast=run(false);
+  requests[1].resolve(result('today'));
+  await fast;
+  requests[0].resolve(result('week'));
+  await slow;
+  assert.deepStrictEqual(deliveries,['today']);
+  state.range='month';
+  const next=run(false);
+  requests[2].resolve({pending:true});
+  await next;
+  await new Promise(resolve=>setTimeout(resolve,120));
+  assert.strictEqual(requests.length,4,'pending must retry before the 5s timer');
+  requests[3].resolve(result('month'));
+  await new Promise(resolve=>setImmediate(resolve));
+  state.range='today';
+  const cached=run(false);
+  assert.deepStrictEqual(deliveries,['today','month','today']);
+  assert.match(requests[4].url,/rev=today/);
+  requests[4].resolve({revision:'today'});
+  await cached;
+}
+testAnalyticsPolling().catch(err => { console.error(err); process.exitCode = 1; });
+
+const start = html.indexOf('let REFRESH_RUNNING');
+const end = html.indexOf('async function refreshInner');
+assert.ok(start > 0 && end > start, 'dashboard.html 里找不到刷新逻辑，测试需要更新');
+
+const source = html.slice(start, end);
+
+function makeHarness() {
+  const calls = [];
+  let release;
+  const inner = (gen) => {
+    calls.push(gen);
+    return new Promise((resolve) => { release = resolve; });
+  };
+  const factory = new Function('refreshInner', source + '\nreturn refresh;');
+  const refresh = factory(inner);
+  return {
+    refresh,
+    calls,
+    releaseAll: async () => {
+      // 每次挂起的调用都放行，让排队的补跑得以执行
+      for (let i = 0; i < 5; i++) {
+        const r = release;
+        release = null;
+        if (r) r();
+        await new Promise((res) => setImmediate(res));
+      }
+    },
+  };
+}
+
+(async () => {
+  // 1) 在飞时再来一次：必须排队补跑，而不是丢弃
+  let h = makeHarness();
+  const first = h.refresh();          // 起飞并挂住
+  await new Promise((res) => setImmediate(res));
+  const second = h.refresh();         // 撞上在飞的那轮
+  await h.releaseAll();
+  await Promise.all([first, second]);
+  assert.strictEqual(h.calls.length, 2,
+    '撞上在飞的一轮时应补跑一次，实际跑了 ' + h.calls.length + ' 次');
+  assert.notStrictEqual(h.calls[0], h.calls[1],
+    '补跑必须带上新的代次，否则过期结果无法被识别');
+
+  // 2) 连着撞多次也只补跑一次（防请求堆积）
+  h = makeHarness();
+  const runs = [h.refresh()];
+  await new Promise((res) => setImmediate(res));
+  runs.push(h.refresh(), h.refresh(), h.refresh());
+  await h.releaseAll();
+  await Promise.all(runs);
+  assert.strictEqual(h.calls.length, 2,
+    '连续多次合并成一次补跑，实际 ' + h.calls.length + ' 次');
+
+  // 3) 空闲时的普通刷新：来一次跑一次，不叠加
+  h = makeHarness();
+  for (let i = 0; i < 3; i++) {
+    const p = h.refresh();
+    await h.releaseAll();
+    await p;
+  }
+  assert.strictEqual(h.calls.length, 3, '空闲刷新应逐次执行');
+
+  console.log('dashboard refresh coalescing assertions passed');
+})().catch((err) => {
+  console.error(err.message);
+  process.exit(1);
+});

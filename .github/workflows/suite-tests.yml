@@ -1,0 +1,38 @@
+name: suite-tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: suite-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fusion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Suite unit tests (config + bootstrap)
+        run: python -m unittest suite.tests.test_config suite.tests.test_bootstrap -v
+
+      - name: Fusion end-to-end smoke (gateway + portal + OTP + proxy)
+        run: python -X utf8 suite/tests/smoke_fusion.py
+
+      - name: Upstream gateway settings & accounts regression
+        run: |
+          python tests/run_all.py settings --jobs 4
+          python tests/run_all.py accounts --jobs 4

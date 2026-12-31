@@ -1,0 +1,28 @@
+WorkBuddy2API-Suite
+===================
+
+This project is a fusion of two MIT-licensed codebases:
+
+1. WorkBuddy2API-Hub (gateway / data plane)
+   Source:   https://github.com/niyouqianma/workbuddy2api-hub
+   Base:     commit 680b7031442a3c7b1e5cca764486390d1fd4bf1a (v2.9.7)
+   License:  MIT (verbatim upstream LICENSE kept at docs/upstream/LICENSE-gateway)
+   Copyright line in upstream LICENSE is preserved verbatim: "Copyright (c) 2026".
+
+   Components built into the all-in-one image and their third-party licenses:
+   - Go/uTLS bridge (tools/wb-tls-bridge):
+     MIT license of the bridge itself lists Sliverkiss, linguo2625469 and
+     misakano7545 (see tools/wb-tls-bridge/README.md and licenses/).
+     The bridge README and all files under tools/wb-tls-bridge/licenses/ are
+     copied into the runtime image under /app/licenses/wb-tls-bridge/.
+   - Go gateway (gateway/): links Go modules (modernc.org/sqlite, golang.org/x/sys, etc.),
+     see THIRD_PARTY_NOTICES.md for upstream license locations.
+
+2. Workbuddy2API-Hub-Portal (portal / control plane)
+   Source:   https://github.com/superarmor998/Workbuddy2API-Hub-Portal
+   Base:     commit 47fa87c (v0.1.0 source state prior to fusion)
+   License:  MIT
+   Copyright: Copyright (c) 2026 superarmor998
+
+All integration patches made on top of the two base commits are documented in
+UPSTREAM_BASE.md.
