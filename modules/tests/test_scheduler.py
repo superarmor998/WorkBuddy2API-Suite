@@ -38,8 +38,9 @@ class _StubPortal:
         self.PAYMENT_RECONCILE_SECONDS = 300
         self.logs = []
 
-    def log(self, msg, *args, level="INFO"):
-        self.logs.append((level, str(msg)))
+    def log(self, message, level="INFO"):
+        # 严格对齐 bridge.py 中 portal_log(message, level="INFO") 的真实签名，禁止位置可变参
+        self.logs.append((level, str(message)))
 
     def _start_payment_reconcile(self):
         return True

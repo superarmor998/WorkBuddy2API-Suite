@@ -223,24 +223,29 @@ class ModuleScheduler:
                 return
             manual = job.trigger_evt.is_set()
             job.trigger_evt.clear()
-            self._run_once(job, manual=manual)
-            with job.lock:
-                iv = job.interval()
-                if job.last_ok:
-                    job.failures = 0
-                    ratio = job.jitter_ratio
-                    factor = random.uniform(1.0 - ratio, 1.0 + ratio) if ratio > 0 else 1.0
-                    delay = iv * factor
-                else:
-                    # 失败快速沉降重试：短于完整周期，逐次增长并封顶 backoff_cap（生产最小下限 10s）
-                    base = min(iv * 0.5, 300.0)
-                    min_floor = min(10.0, iv)
-                    delay = min(self.backoff_cap, max(min_floor, base * job.failures))
-                    ratio = job.jitter_ratio
-                    if ratio > 0:
-                        delay *= random.uniform(1.0, 1.0 + ratio)
-                job.next_mono = time.monotonic() + max(0.1, delay)
-            self._persist_state(force=False)
+            try:
+                self._run_once(job, manual=manual)
+            finally:
+                # 无论任务或日志环节发生什么意外，都必须推进下一轮时间并存活
+                with job.lock:
+                    iv = job.interval()
+                    if job.last_ok:
+                        job.failures = 0
+                        ratio = job.jitter_ratio
+                        factor = random.uniform(1.0 - ratio, 1.0 + ratio) if ratio > 0 else 1.0
+                        delay = iv * factor
+                    else:
+                        base = min(iv * 0.5, 300.0)
+                        min_floor = min(10.0, iv)
+                        delay = min(self.backoff_cap, max(min_floor, base * job.failures))
+                        ratio = job.jitter_ratio
+                        if ratio > 0:
+                            delay *= random.uniform(1.0, 1.0 + ratio)
+                    job.next_mono = time.monotonic() + max(0.1, delay)
+                try:
+                    self._persist_state(force=False)
+                except Exception:
+                    pass
 
     def _run_once(self, job, manual=False):
         with job.lock:
@@ -273,12 +278,18 @@ class ModuleScheduler:
                 job.failures += 1
             failures_now = job.failures
         if ok:
-            self.log("定时任务[%s]完成（%s，%.0fms）", job.name, job.last_reason, dur_ms)
+            try:
+                self.log("定时任务[%s]完成（%s，%.0fms）" % (job.name, job.last_reason, dur_ms))
+            except Exception:
+                pass
         else:
             # 连续失败降频记 WARN，避免上游故障期间每分钟刷屏
             if failures_now <= 3 or failures_now % 5 == 0:
-                self.log("定时任务[%s]失败（连续 %d 次，将退避重试）：%s",
-                         job.name, failures_now, err_msg, level="WARN")
+                try:
+                    self.log("定时任务[%s]失败（连续 %d 次，将退避重试）：%s" % (job.name, failures_now, err_msg),
+                             level="WARN")
+                except Exception:
+                    pass
 
     def status(self):
         jobs_out = []
