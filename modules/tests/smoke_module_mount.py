@@ -220,6 +220,27 @@ def main():
             check(ka_ok, "单条 keep-alive 连接连续 8 个模块 API 请求响应帧全部完整合法")
 
             # ============ 用户端自助链路（Cookie 会话，不走管理员面板令牌） ============
+            # 定时任务状态与手动立即触发（管理员面板令牌）
+            st, sch1, _, _ = http_req(port, "GET", "/api/admin/scheduler", headers=ptok)
+            sjobs = ((sch1 or {}).get("data") or {}).get("jobs") or []
+            cleanup_before = next((j.get("run_count", 0) for j in sjobs if j.get("name") == "cleanup"), 0)
+            check(st == 200 and len(sjobs) >= 7, "定时任务状态接口 /api/admin/scheduler 返回全部周期任务")
+            st, trig, _, _ = http_req(port, "POST", "/api/admin/scheduler/trigger",
+                                      {"job": "cleanup"}, headers=ptok)
+            check(st == 200 and ((trig or {}).get("data") or {}).get("accepted"),
+                  "定时任务手动立即触发接口 /api/admin/scheduler/trigger 受理")
+            bumped = False
+            for _ in range(20):
+                _, s2, _, _ = http_req(port, "GET", "/api/admin/scheduler", headers=ptok)
+                for j in ((s2 or {}).get("data") or {}).get("jobs") or []:
+                    if j.get("name") == "cleanup" and j.get("run_count", 0) > cleanup_before:
+                        bumped = True
+                        break
+                if bumped:
+                    break
+                time.sleep(0.3)
+            check(bumped, "手动触发的定时任务由独立 worker 实际执行完成（run_count 递增）")
+
             u_email = "enduser%d@test.local" % int(time.time())
             u_pw = "TestOnly#EndUser2026"
             bef_reg = snapshot_files(mod_data / "outbox")

@@ -42,7 +42,7 @@ jobs:
           node-version: "20"
       - name: Module unit & smoke
         run: |
-          python -m unittest modules.tests.test_bridge -v
+          python -m unittest modules.tests.test_bridge modules.tests.test_scheduler -v
           python -X utf8 modules/tests/smoke_module_mount.py
       - name: Upstream regression
         run: |

@@ -29,3 +29,15 @@
 本地跑上游 `start-wb-proxy.bat` / `start-wb-proxy.sh` 时模块自动挂载：
 - 模块数据目录默认 `<仓库>/portal-data/`（可用 `WB_MODULE_DATA_DIR` 覆盖）；
 - 临时禁用模块：设 `WB_SUITE_SKIP_MODULES=1` 启动，即为纯上游网关。
+
+## 4. 定时任务错峰与周期调度环境变量
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `WB_SCHEDULE_JITTER_MINUTES` | `12` | 基座签到排程整点随机错峰分钟（仅在 `settings.json` 从未配置 `checkin_jitter_minutes` 时补入，不覆盖管理员配置） |
+| `WB_SCHEDULE_CHECKIN_HOURS` | 空 | 显式设置如 `8,20` 时写入基座签到小时 |
+| `WB_MODULE_SCHED_JITTER` | `0.1` | 模块周期任务间隔抖动比例（0–0.5） |
+| `WB_MODULE_SCHED_STARTUP_GRACE` | `5` | 模块任务启动首轮延迟附加网络宽限秒数 |
+| `WB_MODULE_SCHED_BACKOFF_CAP` | `1800` | 模块任务连续失败退避重试上限秒数 |
+
+定时任务的实时状态可在管理端「运营后台」页顶部查看并手动触发。详见 [SCHEDULER.md](SCHEDULER.md)。

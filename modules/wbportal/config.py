@@ -1,4 +1,4 @@
-﻿"""门户配置：JSON 文件 + 环境变量，缺失项按内置默认值补齐。
+"""门户配置：JSON 文件 + 环境变量，缺失项按内置默认值补齐。
 
 设计取舍
 --------
@@ -20,7 +20,7 @@ import wbportal.plans as plans
 logger = logging.getLogger(__name__)
 
 SECTION_NAMES = ("gateway", "smtp", "registration", "security", "quota", "models",
-                 "usage", "bootstrap", "growth")
+                 "usage", "scheduler", "bootstrap", "growth")
 LIST_SECTIONS = {
     None: ("allowed_hosts", "trusted_proxies"),
     "registration": ("blocked_email_domains", "allowed_email_domains", "exempt_ips"),
@@ -145,6 +145,14 @@ DEFAULTS = {
         "new_models_visible": False,
         # 新模型默认档位也由管理员配置；已有模型的档位不会被同步覆盖。
         "new_models_tier": "free",
+    },
+    "scheduler": {
+        # 周期任务随机抖动比例（0..0.5），避免多实例整点/整分钟同时打基座
+        "jitter_ratio": 0.1,
+        # 启动网络宽限（秒），开机/重启后先让网络与基座就绪
+        "startup_grace_seconds": 5,
+        # 连续失败退避上限（秒）
+        "backoff_cap_seconds": 1800,
     },
     "usage": {
         # file = 直接读 usage/usage.jsonl（Python 网关，推荐）；
@@ -524,6 +532,13 @@ def load(path):
     cfg["models"]["sync_seconds"] = max(60, _as_int(cfg["models"].get("sync_seconds"),
                                                     "models.sync_seconds", 60))
 
+    sched = cfg.setdefault("scheduler", {})
+    try:
+        sched["jitter_ratio"] = max(0.0, min(0.5, float(sched.get("jitter_ratio", 0.1))))
+        sched["startup_grace_seconds"] = max(0.0, min(120.0, float(sched.get("startup_grace_seconds", 5))))
+        sched["backoff_cap_seconds"] = max(60.0, min(86400.0, float(sched.get("backoff_cap_seconds", 1800))))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError("scheduler 段参数必须是数字") from exc
     usage = cfg.setdefault("usage", {})
     usage["source"] = str(usage.get("source") or "file").strip().lower()
     if usage["source"] not in ("file", "http", "sqlite", "portal"):

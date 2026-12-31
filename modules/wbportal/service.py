@@ -537,21 +537,37 @@ class Portal(object):
             self.log("管理员 Key 开通失败：%s" % exc, level="WARN")
 
     def start_background(self):
-        if self._thread is not None:
+        if getattr(self, "_scheduler", None) is not None:
             return
-        self._thread = threading.Thread(target=self._loop, name="portal-sync", daemon=True)
-        self._thread.start()
+        self._stop.clear()
+        from wbportal.scheduler import ModuleScheduler
+        self._scheduler = ModuleScheduler(self)
+        self._scheduler.start()
 
     def stop_background(self):
         self._stop.set()
-        thread = self._thread
-        if thread is not None:
-            thread.join(timeout=5)
+        scheduler = getattr(self, "_scheduler", None)
+        if scheduler is not None:
+            scheduler.stop(timeout=3.0)
+            self._scheduler = None
         self._thread = None
         payment_thread = self._payment_thread
         if payment_thread is not None:
             payment_thread.join(timeout=5)
         self._payment_thread = None
+
+    def trigger_scheduled_job(self, name):
+        """手动立即触发一个周期任务（排队到该任务自己的 worker 执行，绝不并发重叠）。"""
+        scheduler = getattr(self, "_scheduler", None)
+        if scheduler is None:
+            return None
+        return scheduler.trigger(name)
+
+    def scheduler_status(self):
+        scheduler = getattr(self, "_scheduler", None)
+        if scheduler is None:
+            return {"running": False, "jobs": []}
+        return scheduler.status()
 
     def _run_payment_reconcile(self):
         """独立 worker 目标；对账与日志异常都必须被限制在线程内。"""
@@ -584,75 +600,6 @@ class Portal(object):
                 pass
             return False
         return True
-
-    def _loop(self):
-        cfg = self.cfg
-        # bootstrap() 已经做过一轮同步，后台线程从下一个周期开始，避免启动瞬间
-        # 把模型目录和用量账本各读两遍。
-        last_usage = time.time()
-        last_quota = time.time()
-        last_entitlements = time.time() - 60
-        last_models = time.time()
-        last_channels = time.time()
-        last_payment_close = time.time() - 60
-        last_payment_reconcile = time.time() - 300
-        last_prune = time.time() - 3600
-        while not self._stop.is_set():
-            now = time.time()
-            if now - last_entitlements >= 60:
-                try:
-                    # 必须先应用预计算降级，再让剩余到期周期回 Free。
-                    entitlements.apply_due_changes(self.store)
-                    entitlements.expire_periods(self.store)
-                    entitlements.expire_bonus_lots(self.store)
-                except Exception as exc:
-                    self.log("支付权益周期任务失败：%s" % exc, level="WARN")
-                last_entitlements = now
-            if now - last_usage >= cfg["usage"]["poll_seconds"]:
-                try:
-                    self.ingest_usage()
-                except Exception as exc:
-                    self.log("用量同步失败：%s" % exc, level="WARN")
-                last_usage = now
-            if now - last_quota >= cfg["quota"]["sync_seconds"]:
-                try:
-                    self.sync_quotas()
-                except Exception as exc:
-                    self.log("配额同步失败：%s" % exc, level="WARN")
-                last_quota = now
-            if now - last_models >= cfg["models"]["sync_seconds"]:
-                try:
-                    self.sync_models()
-                except Exception as exc:
-                    self.log("模型目录同步失败：%s" % exc, level="WARN")
-                last_models = now
-            channel_interval = max(15, int(cfg.get("channels", {}).get(
-                "sync_seconds", self.CHANNEL_SYNC_SECONDS)))
-            if now - last_channels >= channel_interval:
-                try:
-                    self.sync_channel_control()
-                except Exception as exc:
-                    self.log("渠道控制面同步失败：%s" % exc, level="WARN")
-                last_channels = now
-            if now - last_payment_close >= 60:
-                try:
-                    payments.close_expired_orders(self.store)
-                except Exception as exc:
-                    self.log("过期支付订单关闭失败：%s" % exc, level="WARN")
-                last_payment_close = now
-            if now - last_payment_reconcile >= self.PAYMENT_RECONCILE_SECONDS:
-                self._start_payment_reconcile()
-                last_payment_reconcile = now
-            if now - last_prune >= 3600:
-                try:
-                    self.store.prune_sessions()
-                    self.store.prune_codes()
-                    self.store.prune_audit()
-                    self.store.prune_idempotency_records()
-                except Exception as exc:
-                    self.log("清理过期数据失败：%s" % exc, level="WARN")
-                last_prune = now
-            self._stop.wait(5)
 
     # ------------------------------------------------------------ 注册
     def _check_registration_limits(self, email, fingerprint, ip):

@@ -27,7 +27,7 @@ jobs:
           node-version: "20"
 
       - name: Module bridge unit test
-        run: python -m unittest modules.tests.test_bridge -v
+        run: python -m unittest modules.tests.test_bridge modules.tests.test_scheduler -v
 
       - name: Base + module mount smoke (upstream wb_upgrade.py launcher)
         run: python -X utf8 modules/tests/smoke_module_mount.py

@@ -292,6 +292,7 @@ modules/wbportal/proxy.py
 modules/wbportal/rate_limit.py
 modules/wbportal/runtime_settings.py
 modules/wbportal/security.py
+modules/wbportal/scheduler.py
 modules/wbportal/service.py
 modules/wbportal/store.py
 modules/wbportal/timeutil.py

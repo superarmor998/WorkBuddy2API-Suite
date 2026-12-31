@@ -2,14 +2,13 @@
 # 只有一个基座服务 wb-proxy（上游原版镜像结构、上游原版 docker-entrypoint.sh、默认端口 8788）。
 # 门户功能模块以 modules/ 挂载在基座进程与同一 8788 端口上：
 #   基座原生面板  http://127.0.0.1:8788/
-#   用户模块页面  http://127.0.0.1:8788/portal
+#   用户自助门户  http://127.0.0.1:8788/user
 #   模型 API      http://127.0.0.1:8788/v1
 services:
   wb-proxy:
     build:
       context: .
       args:
-        APP_VERSION: ${APP_VERSION:-module-suite}
         GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
     image: ${WB_IMAGE:-workbuddy2api-hub-modules:local}
     container_name: wb-proxy-suite
@@ -34,6 +33,12 @@ services:
       - WB_MODULE_SMTP_BACKEND=${WB_MODULE_SMTP_BACKEND:-file}
       - WB_PORTAL_SMTP_PASSWORD=${WB_PORTAL_SMTP_PASSWORD:-}
       - WB_PORTAL_TOTP_KEY=${WB_PORTAL_TOTP_KEY:-}
+      # 定时任务错峰与模块周期调度参数
+      - WB_SCHEDULE_JITTER_MINUTES=${WB_SCHEDULE_JITTER_MINUTES:-12}
+      - WB_MODULE_SCHED_JITTER=${WB_MODULE_SCHED_JITTER:-0.1}
+      - WB_MODULE_SCHED_STARTUP_GRACE=${WB_MODULE_SCHED_STARTUP_GRACE:-5}
+      - WB_MODULE_REG_MAX_ACCOUNTS_PER_IP=${WB_MODULE_REG_MAX_ACCOUNTS_PER_IP:-50}
+      - WB_MODULE_REG_MAX_ACCOUNTS_PER_FP=${WB_MODULE_REG_MAX_ACCOUNTS_PER_FP:-10}
     volumes:
       # 上游基座原生的账号目录与用量目录（与上游原版布局一致）
       - ./accounts:/app/accounts

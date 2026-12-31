@@ -468,6 +468,11 @@ def _module_data_dir_cfg(port, data_dir):
         "models": {"new_models_visible": True, "enforce_visibility": True},
         "quota": {"enforce": True, "sync_seconds": 60, "default_concurrency": 2},
         "usage": {"source": "http", "usage_dir": str(data_dir), "poll_seconds": 60},
+        "scheduler": {
+            "jitter_ratio": float(os.environ.get("WB_MODULE_SCHED_JITTER") or "0.1"),
+            "startup_grace_seconds": float(os.environ.get("WB_MODULE_SCHED_STARTUP_GRACE") or "5"),
+            "backoff_cap_seconds": float(os.environ.get("WB_MODULE_SCHED_BACKOFF_CAP") or "1800"),
+        },
         "bootstrap": {
             "admin_email": admin_email,
             "admin_password": "",
@@ -510,6 +515,30 @@ def _bootstrap_modules():
             time.sleep(0.8)
         if not healthy:
             raise RuntimeError("基座网关 90 秒内未就绪（端口 %d）" % base_port)
+
+        # 上游网关定时任务默认 checkin_jitter_minutes=0（整点 0 分准点齐发易撞突发限流）。
+        # 仅在 settings.json 从未显式配置该键时补入缺省错峰值，绝不覆盖管理员已设值。
+        try:
+            import sys as _sys
+            wb_mod = _sys.modules.get("wb_proxy")
+            acc_dir = getattr(wb_mod, "ACCOUNTS_DIR", "") if wb_mod else ""
+            if not acc_dir and Path("/app/accounts").is_dir():
+                acc_dir = "/app/accounts"
+            if acc_dir and Path(acc_dir).is_dir():
+                import wb_settings as _wbs
+                raw_st = _wbs.load(acc_dir)
+                if "checkin_jitter_minutes" not in raw_st:
+                    jit_min = int(os.environ.get("WB_SCHEDULE_JITTER_MINUTES") or "12")
+                    _wbs.set_checkin_jitter_minutes(acc_dir, jit_min)
+                    LOG.info("网关签到排程未显式配置抖动，已补入默认错峰 %d 分钟", jit_min)
+                hours_env = (os.environ.get("WB_SCHEDULE_CHECKIN_HOURS") or "").strip()
+                if hours_env:
+                    hrs = [int(x) for x in hours_env.split(",") if x.strip().isdigit()]
+                    if hrs and not (os.environ.get("_WB_SUITE_HOURS_APPLIED") == hours_env):
+                        _wbs.set_schedule_hours(acc_dir, {"checkin": hrs})
+                        os.environ["_WB_SUITE_HOURS_APPLIED"] = hours_env
+        except Exception as _sched_exc:
+            LOG.warning("设置网关排程错峰默认值跳过：%s", _sched_exc)
 
         data_dir = _module_data_dir()
         data_dir.mkdir(parents=True, exist_ok=True)

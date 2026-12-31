@@ -798,6 +798,20 @@ class Api(object):
         return 200, {"ok": True, "data": data}
 
     # ------------------------------------------------------------ 备份恢复
+    @route("GET", r"/api/admin/scheduler", auth="admin")
+    def admin_scheduler_status(self, ctx):
+        return 200, {"ok": True, "data": self.portal.scheduler_status()}
+
+    @route("POST", r"/api/admin/scheduler/trigger", auth="admin")
+    def admin_scheduler_trigger(self, ctx):
+        name = str((ctx["payload"] or {}).get("job") or "").strip()
+        if not name:
+            return 400, {"ok": False, "message": "缺少任务名 job"}
+        accepted = self.portal.trigger_scheduled_job(name)
+        if accepted is None:
+            return 404, {"ok": False, "message": "定时任务不存在或未启动：%s" % name}
+        return 200, {"ok": True, "data": {"job": name, "accepted": bool(accepted)}}
+
     @route("GET", r"/api/admin/backups", auth="admin")
     def admin_backups(self, ctx):
         self._backup_rate(ctx, "list")

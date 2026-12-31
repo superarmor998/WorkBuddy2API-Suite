@@ -1,0 +1,81 @@
+name: scheduled-maintenance
+
+# 定时运维自检工作流（借鉴多时段兜底 + 错峰非 0 分避开 GitHub Actions 整点拥堵 + 不取消重入）。
+# 全部为只读自检与打包验证，不在 CI 中定时触发真实账号写操作（签到由网关进程内排程器按账号错峰执行）。
+
+on:
+  schedule:
+    # 北京 11:17（UTC 03:17，主自检时段）与 北京 23:17（UTC 15:17，备份兜底时段）
+    - cron: "17 3 * * *"
+    - cron: "17 15 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-maintenance
+  cancel-in-progress: false
+
+timeout-minutes: 25
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  maintenance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: 调度器与桥接单测 + 端到端冒烟
+        run: |
+          python -m unittest modules.tests.test_bridge modules.tests.test_scheduler -v
+          python -X utf8 modules/tests/smoke_module_mount.py
+
+      - name: 上游网关回归
+        run: |
+          python tests/run_all.py settings --jobs 4
+          python tests/run_all.py accounts --jobs 4
+
+      - name: 打包清单与模块完整性保护
+        run: python release/check_suite_packaging.py
+
+      - name: 上游基线版本漂移只读巡检
+        run: |
+          python - <<'PY'
+          import json, re, urllib.request
+          from pathlib import Path
+
+          base_doc = Path("UPSTREAM_BASE.md").read_text(encoding="utf-8")
+          m = re.search(r"`([0-9a-f]{40})`", base_doc)
+          base_commit = m.group(1) if m else ""
+          op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          req = urllib.request.Request(
+              "https://api.github.com/repos/niyouqianma/workbuddy2api-hub/releases/latest",
+              headers={"User-Agent": "wb-suite-maintenance"})
+          latest_tag = "unknown"
+          try:
+              with op.open(req, timeout=20) as r:
+                  latest_tag = json.loads(r.read().decode("utf-8")).get("tag_name") or "unknown"
+          except Exception as exc:
+              latest_tag = f"查询失败({type(exc).__name__})"
+          msg = (
+              f"## 定时维护巡检报告\n\n"
+              f"- 记录的上游基线 commit：`{base_commit}`\n"
+              f"- 上游最新 Release tag：`{latest_tag}`（仓库 `niyouqianma/workbuddy2api-hub`）\n"
+              f"- 结果：模块调度单测、端到端冒烟、上游回归、打包清单自检全部通过。\n"
+          )
+          print(msg)
+          import os
+          sp = os.environ.get("GITHUB_STEP_SUMMARY")
+          if sp:
+              with open(sp, "a", encoding="utf-8") as fh:
+                  fh.write(msg + "\n")
+          PY

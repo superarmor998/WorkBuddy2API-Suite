@@ -262,15 +262,30 @@
 
   /* ---------------- 运营后台 ---------------- */
   async function renderOps() {
-    const [stats, ops, annData, auditData] = await Promise.all([
+    const [stats, ops, annData, auditData, schedData] = await Promise.all([
       api('/api/admin/stats'),
       api('/api/admin/ops').catch(() => ({})),
       api('/api/admin/announcements?page=1&page_size=20'),
       api('/api/admin/audit?page=1&page_size=20').catch(() => ({})),
+      api('/api/admin/scheduler').catch(() => ({ jobs: [] })),
     ]);
     const gw = (ops && ops.gateway) || {};
     const anns = listOf(annData, ['announcements', 'items', 'rows']);
     const logs = listOf(auditData, ['logs', 'items', 'rows', 'audit']);
+    const jobs = listOf(schedData, ['jobs']);
+    const jobRows = jobs.map(j => {
+      const stBadge = j.running ? '<span class="badge warn">执行中</span>'
+        : (j.status === 'success' ? '<span class="badge ok">正常</span>'
+        : (j.status === 'failed' ? '<span class="badge bad">失败</span>' : '<span class="badge off">待运行</span>'));
+      return `<tr>
+        <td><b>${esc(j.title || j.name)}</b><div class="mod-muted mod-code">${esc(j.name)}</div></td>
+        <td>${fmtNum(j.interval_seconds)}s</td>
+        <td>${stBadge}${j.consecutive_failures ? ` <span class="badge bad">连错 ${esc(j.consecutive_failures)}</span>` : ''}</td>
+        <td>${esc(fmtTime(j.last_end_at || j.last_start_at))}<div class="mod-muted">耗时 ${esc(j.last_duration_ms || 0)}ms · 跑过 ${esc(j.run_count)} 次</div></td>
+        <td>${j.running ? '—' : (esc(j.next_in_seconds) + 's 后')}</td>
+        <td><button type="button" class="mini sec" data-mod-act="trigger-job" data-job="${esc(j.name)}" ${j.running ? 'disabled' : ''}>立即执行</button></td>
+      </tr>`;
+    }).join('');
     const annRows = anns.map(a => `<tr>
       <td>${a.pinned ? '<span class="badge warn">置顶</span> ' : ''}<b>${esc(a.title)}</b></td>
       <td class="mod-muted">${esc(String(a.content || '').slice(0, 40))}</td>
@@ -289,6 +304,11 @@
         <div class="card"><div class="mod-label">本月用户请求</div><div class="mod-num">${fmtNum((stats.month || {}).requests)}</div><div class="mod-sub">活跃用户 ${fmtNum((stats.month || {}).active_users)}</div></div>
         <div class="card"><div class="mod-label">快捷同步</div><div class="mt8"><button type="button" class="mini sec" data-mod-act="sync-usage">立即同步用量</button></div><div class="mod-sub">从基座账本拉取用量</div></div>
       </div>
+      <div class="mod-sec-title">定时任务运行状态（模块周期任务独立 worker 调度，互不拖队）</div>
+      <div class="mod-table-wrap" style="margin-bottom:14px"><table>
+        <thead><tr><th>任务</th><th>周期</th><th>状态</th><th>最近运行</th><th>下次触发</th><th>操作</th></tr></thead>
+        <tbody>${jobRows || '<tr><td colspan="6" class="mod-muted">定时任务尚未启动</td></tr>'}</tbody>
+      </table></div>
       <div class="card mod-mt">
         <div class="mod-sec-title">发布站点公告</div>
         <div class="mod-form-row">
@@ -384,6 +404,13 @@
     'sync-usage': async () => {
       const d = await api('/api/admin/sync/usage', 'POST', {});
       toastMsg('用量同步完成：新增 ' + (d.rows !== undefined ? d.rows : 0) + ' 行', 'ok');
+    },
+    'trigger-job': async (n) => {
+      const name = n.getAttribute('data-job');
+      const d = await api('/api/admin/scheduler/trigger', 'POST', { job: name });
+      toastMsg(d.accepted ? '已通知 worker 立即执行' : '该任务正在执行或已排队，未重复叠加', 'ok');
+      await new Promise(r => setTimeout(r, 800));
+      await modOpen('modOps');
     },
     'create-ann': async () => {
       const title = document.getElementById('annTitle').value.trim();
