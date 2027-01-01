@@ -15,12 +15,16 @@
 ## 合作伙伴
 
 <div align="center">
-  <a href="https://shifter.io/" target="_blank">
+  <a href="https://shifter.io/r/BV2Dw/product/residential-proxies/z3yG" target="_blank">
     <img src="assets/shifter-banner.png" alt="Shifter 全球住宅代理网络" width="100%">
   </a>
 </div>
 
 **Shifter 全球住宅代理，连接全球，洞察本地。** 拥有超 2.05 亿个真实住宅 IP，覆盖全球 225 个国家和地区，支持城市级精准定位、多协议接入与无限并发连接。无论是跨境电商、数据采集、市场调研还是广告验证，都能为您提供高速、稳定、灵活的代理服务，助力全球业务高效拓展。
+
+<p align="center">
+  <a href="https://shifter.io/r/BV2Dw/product/residential-proxies/z3yG" target="_blank"><strong>👉 https://shifter.io/r/BV2Dw/product/residential-proxies/z3yG</strong></a>
+</p>
 
 ---
 
