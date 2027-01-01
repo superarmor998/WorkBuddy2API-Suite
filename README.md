@@ -12,6 +12,18 @@
   <img alt="ci" src="https://github.com/superarmor998/WorkBuddy2API-Suite/actions/workflows/suite-tests.yml/badge.svg">
 </p>
 
+## 合作伙伴
+
+<div align="center">
+  <a href="https://shifter.io/" target="_blank">
+    <img src="assets/shifter-banner.png" alt="Shifter 全球住宅代理网络" width="100%">
+  </a>
+</div>
+
+**Shifter 全球住宅代理，连接全球，洞察本地。** 拥有超 2.05 亿个真实住宅 IP，覆盖全球 225 个国家和地区，支持城市级精准定位、多协议接入与无限并发连接。无论是跨境电商、数据采集、市场调研还是广告验证，都能为您提供高速、稳定、灵活的代理服务，助力全球业务高效拓展。
+
+---
+
 > **📌 开发来源与上游署名（必读）**
 > - **基座来源**：本项目基于 **上游 WorkBuddy2API-Hub** 开发增强 —— 仓库 [niyouqianma/workbuddy2api-hub](https://github.com/niyouqianma/workbuddy2api-hub)，基线版本 **v2.9.7**（commit `680b7031`）。按上游 README 原文说明：**「本项目为原仓库 `ardeyouxipianyi/workbuddy2api-hub` 原作者继续开发与持续维护的后续版本」**——即**原作者与维护者为 [@ardeyouxipianyi](https://github.com/ardeyouxipianyi)**（当前仓库账号为 [@niyouqianma](https://github.com/niyouqianma)）。上游网关核心、`wb_upgrade.py` 启动器、原生 `dashboard.html` 面板、`/v1` 数据面与 uTLS 桥均来自上游。
 > - **增强与模块开发者**：**[@superarmor998](https://github.com/superarmor998)**。本人将自己开发的门户项目 [Workbuddy2API-Hub-Portal](https://github.com/superarmor998/Workbuddy2API-Hub-Portal) 的用户/套餐/Key/支付等业务模块原生集成进上游基座面板，并新增了独立的 `/user` 用户端页面，形成本新项目。
